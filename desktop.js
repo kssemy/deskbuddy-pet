@@ -21,10 +21,10 @@ function fitToDisplays(x, y, areas, visual) {
   return { x: candidates[0].x, y: candidates[0].y };
 }
 
-function homeSlot(area, size, index) {
+function homeSlot(area, size, index, side = 'left') {
   const gap = 12;
   const columns = Math.max(1, Math.floor((area.width - gap) / (size + gap)));
-  return { x: area.x + gap + (index % columns) * (size + gap),
+  return { x: side === 'right' ? area.x + area.width - gap - size - (index % columns) * (size + gap) : area.x + gap + (index % columns) * (size + gap),
     y: area.y + area.height - 75 - size - Math.floor(index / columns) * (size + 85) };
 }
 

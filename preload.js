@@ -38,11 +38,14 @@ contextBridge.exposeInMainWorld('pet', {
   remoteTodoBounds: bounds => ipcRenderer.send('remote-todo-bounds', bounds),
   remoteDragState: value => ipcRenderer.send('remote-drag-state', value),
   dragRemote: (dx, dy) => ipcRenderer.send('remote-drag', dx, dy),
+  onCharactersHidden: callback => ipcRenderer.on('characters-hidden', (_event, hidden) => callback(hidden)),
   refreshTop: () => ipcRenderer.send('refresh-top'),
-  arrangeHome: () => ipcRenderer.send('arrange-home'),
+  arrangeHome: side => ipcRenderer.send('arrange-home', side),
   glow: () => ipcRenderer.send('glow-pet'),
   pokeFriend: () => ipcRenderer.send('poke-friend'),
   onReaction: callback => { ipcRenderer.on('pet-reaction', (_event, value) => callback(value)); ipcRenderer.on('remote-reaction', (_event, value) => callback(value)); },
   hover: value => ipcRenderer.send('hover-pet', value),
   onChange: callback => ipcRenderer.on('data-changed', (_event, data) => callback(data))
 });
+
+

@@ -23,7 +23,8 @@ let updateWindow;
 let panelMode;
 let panelPlacement;
 let data;
-let homeLayout;
+let charactersHidden = false;
+let visibilityActivated = false;
 let position;
 let ownDragStart;
 let workAreas = [];
@@ -625,7 +626,7 @@ function makeWindow(file, options, query) {
     ...options
   });
   win.loadFile(path.join(__dirname, file), query ? { query } : undefined);
-  win.webContents.once('did-finish-load', () => { if (file === 'update.html') win.showInactive(); else win.show(); keepOnTop(win); });
+  win.webContents.once('did-finish-load', () => { if (charactersHidden && file === 'other.html') return; if (file === 'update.html') win.showInactive(); else win.show(); keepOnTop(win); });
   return win;
 }
 function keepOnTop(win) {
@@ -640,35 +641,18 @@ function refreshAllOnTop(bringForward = false) {
     else keepOnTop(win);
   }
 }
-function arrangeHome() {
-  if (homeLayout) {
-    const saved = homeLayout;
-    homeLayout = null;
-    ownPinned = saved.ownPinned;
-    if (petWindow && !petWindow.isDestroyed()) {
-      const place = fitToDisplays(saved.own.x, saved.own.y, workAreas, ownVisual());
-      placeWindow(petWindow, place.x, place.y);
-      position = place;
-    }
-    for (const [win, state] of saved.friends) {
-      if (win.isDestroyed()) continue;
-      const item = [...remoteWindows.values()].find(value => value.window === win);
-      if (!item) continue;
-      item.pinned = state.pinned;
-      const place = fitToDisplays(state.x, state.y, workAreas, friendVisual());
-      if (placeWindow(win, place.x, place.y)) { item.x = place.x; item.y = place.y; }
-    }
-    return;
-  }
+function arrangeHome(side = 'left') {
+  charactersHidden = false;
+  visibilityActivated = true;
+  topWindow?.webContents.send('characters-hidden', false);
   const friends = [...remoteWindows.values()].filter(item => !item.window.isDestroyed());
-  homeLayout = { own: petWindow.getBounds(), ownPinned,
-    friends: new Map(friends.map(item => [item.window, { ...item.window.getBounds(), pinned: item.pinned }])) };
   ownPinned = true;
   for (const item of friends) item.pinned = true;
   const area = screen.getPrimaryDisplay().workArea;
   [petWindow, ...friends.map(item => item.window)].forEach((win, index) => {
+    win.showInactive();
     const visual = win === petWindow ? ownVisual() : friendVisual();
-    const figure = homeSlot(area, data.size, index);
+    const figure = homeSlot(area, data.size, index, side);
     const place = fitToDisplays(figure.x - visual.left, figure.y - visual.top, workAreas, visual);
     if (placeWindow(win, place.x, place.y)) {
       if (win === petWindow) position = place;
@@ -771,7 +755,7 @@ app.whenReady().then(() => {
       { label: '종료', click: () => app.quit() }
     ]).popup({ window: petWindow });
   });
-  topWindow = makeWindow('top.html', { width: 68, height: 32, x: area.x + 6, y: area.y + area.height - 38,
+  topWindow = makeWindow('top.html', { width: 100, height: 32, x: area.x + 6, y: area.y + area.height - 38,
     frame: false, transparent: true, alwaysOnTop: true, skipTaskbar: true, resizable: false, hasShadow: false });
   if (updateCompleted) showUpdateNotice(app.getVersion(), true);
   setInterval(refreshAllOnTop, 3000);
@@ -888,7 +872,7 @@ ipcMain.handle('set-pose-speed', (_event, id, direction) => {
   return publicData();
 });
 ipcMain.handle('set-size', (_event, value) => {
-  data.size = Math.max(80, Math.min(170, Number(value) || 130));
+  data.size = Math.max(40, Math.min(170, Number(value) || 130));
   for (const item of remoteWindows.values()) item.window.webContents.send('remote-size', data.size);
   saveData();
   return publicData();
@@ -927,7 +911,7 @@ ipcMain.handle('set-memos', (_event, memos) => {
   return publicData();
 });
 ipcMain.handle('set-settings', async (_event, settings) => {
-  data.size = Math.max(80, Math.min(170, Number(settings.size) || 130));
+  data.size = Math.max(40, Math.min(170, Number(settings.size) || 130));
   for (const item of remoteWindows.values()) item.window.webContents.send('remote-size', data.size);
   for (const key of ['workStart', 'workEnd', 'lunchStart', 'lunchEnd'])
     if (/^([01]\d|2[0-3]):[0-5]\d$/.test(settings[key])) data[key] = settings[key];
@@ -962,15 +946,18 @@ ipcMain.on('open-history', () => togglePanel('history'));
 ipcMain.on('open-wardrobe', () => togglePanel('wardrobe'));
 ipcMain.on('toggle-chat', () => togglePanel('chat'));
 ipcMain.on('refresh-top', () => {
-  data.alwaysOnTop = true;
-  for (const window of [petWindow, panelWindow, ...[...remoteWindows.values()].map(item => item.window), topWindow]) {
+  const windows = [petWindow, panelWindow, ...[...remoteWindows.values()].map(item => item.window)];
+  charactersHidden = visibilityActivated ? !charactersHidden : false;
+  visibilityActivated = true;
+  for (const window of windows) {
     if (!window || window.isDestroyed()) continue;
-    window.setAlwaysOnTop(false);
+    if (charactersHidden) window.hide();
+    else { window.showInactive(); window.moveTop(); }
   }
-  refreshAllOnTop();
-  saveData();
+  if (!charactersHidden) refreshAllOnTop(true);
+  topWindow?.webContents.send('characters-hidden', charactersHidden);
 });
-ipcMain.on('arrange-home', arrangeHome);
+ipcMain.on('arrange-home', (_event, side) => arrangeHome(side === 'right' ? 'right' : 'left'));
 ipcMain.on('dismiss-update', () => { ignoredRelease = pendingRelease?.latest; updateWindow?.close(); });
 ipcMain.handle('apply-available-update', async () => { if (pendingRelease) await installUpdate(pendingRelease); });
 ipcMain.on('glow-pet', () => {
@@ -1091,3 +1078,6 @@ app.on('before-quit', event => {
   if (activeSession) { activeSession.endedAt = Date.now(); activeSession.lastSeenAt = activeSession.endedAt; saveData(); activeSession = null; }
 });
 app.on('window-all-closed', () => app.quit());
+
+
+
