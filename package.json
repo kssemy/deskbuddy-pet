@@ -1,6 +1,6 @@
 {
   "name": "workbuddy-pet-prototype",
-  "version": "0.1.53",
+  "version": "0.1.54",
   "private": true,
   "main": "main.js",
   "scripts": {

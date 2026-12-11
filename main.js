@@ -678,8 +678,8 @@ function arrangeHome(side = 'left') {
   visibilityActivated = true;
   topWindow?.webContents.send('characters-hidden', false);
   const friends = [...remoteWindows.values()].filter(item => !item.window.isDestroyed());
-  ownPinned = false;
-  for (const item of friends) { item.pinned = false; item.dragging = false; item.dragStart = null; }
+  ownPinned = true;
+  for (const item of friends) { item.pinned = true; item.dragging = false; item.dragStart = null; }
   const area = selectedDisplay().workArea;
   [petWindow, ...friends.map(item => item.window)].forEach((win, index) => {
     win.showInactive();
@@ -1135,4 +1135,5 @@ ipcMain.handle('friend-note-save', (event, text) => {
   notes[id] = text.slice(0, 1000);
   fs.writeFileSync(file, JSON.stringify(notes));
 });
+
 
