@@ -73,7 +73,7 @@ const info=document.querySelector('#friendInfo'),note=document.querySelector('#f
 const noteText=document.querySelector('#friendNoteText'),noteHint=document.querySelector('#noteHint');
 function showSavedNote(){note.hidden=true;noteText.hidden=false;noteText.textContent=note.value.trim()||'더블클릭해서 메모 입력';noteHint.textContent='더블클릭해서 수정';noteHint.style.opacity='.5';reportTodoBounds()}
 function editNote(){note.hidden=false;noteText.hidden=true;noteHint.textContent='Enter로 저장';noteHint.style.opacity='1';note.focus();reportTodoBounds()}
-note.addEventListener('input',()=>{note.value=note.value.replace(/[\\r\\n]+/g,' ')});
+note.addEventListener('input',()=>{note.value=note.value.replace(/[\r\n]+/g,' ')});
 note.addEventListener('keydown',async event=>{if(event.key!=='Enter'||event.isComposing)return;event.preventDefault();try{await window.pet.saveFriendNote(note.value);showSavedNote()}catch{noteHint.textContent='저장하지 못했어요. Enter로 다시 시도해주세요.'}});
 noteText.addEventListener('dblclick',editNote);
 noteText.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();editNote()}});
@@ -97,6 +97,7 @@ other.addEventListener('lostpointercapture',endDrag);
 window.addEventListener('blur',()=>{last=null;window.pet.remoteDragState(false)});
 window.pet.onReaction(value=>{const name=value==='glow'?'glowing':value==='highfive'?'highfive':'shaking';other.classList.remove(name);void other.offsetWidth;other.classList.add(name);setTimeout(()=>other.classList.remove(name),1200)});
 </script></html>
+
 
 
 
