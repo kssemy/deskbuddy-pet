@@ -216,7 +216,7 @@ function petBounds() {
 }
 function ownVisual() {
   const left = (240 - data.size) / 2;
-  return { left, right: left + data.size, top: 192 - data.size, bottom: 215 };
+  return { left, right: left + data.size, top: 492 - data.size, bottom: 515 };
 }
 function selectedDisplay() { return screen.getAllDisplays().find(display => String(display.id) === String(data?.monitorId)) || screen.getPrimaryDisplay(); }
 function positionControls() {
@@ -254,7 +254,7 @@ function movePet() {
   const b = petBounds();
   if (data.followMouse) {
     position.x = Math.max(b.minX, Math.min(b.maxX, position.x + Math.max(-2, Math.min(2, cursor.x - 120 - position.x))));
-    position.y = Math.max(b.minY, Math.min(b.maxY, position.y + Math.max(-2, Math.min(2, cursor.y - 125 - position.y))));
+    position.y = Math.max(b.minY, Math.min(b.maxY, position.y + Math.max(-2, Math.min(2, cursor.y - 425 - position.y))));
   } else {
     [position.x, velocity.x] = step(position.x, velocity.x, b.minX, b.maxX);
     [position.y, velocity.y] = step(position.y, velocity.y, b.minY, b.maxY);
@@ -295,7 +295,7 @@ function moveRemotePets() {
     [item.x, item.vx] = step(item.x, item.vx, b.minX, b.maxX);
     [item.y, item.vy] = step(item.y, item.vy, b.minY, b.maxY);
     const fitted = fitToDisplays(item.x, item.y, workAreas, visual);
-    if (!placeWindow(item.window, fitted.x, fitted.y)) { item.x = item.window.getBounds().x; item.y = item.window.getBounds().y; item.vx = 0; item.vy = 0; }
+    if (!placeWindow(item.window, fitted.x, fitted.y)) { item.x = item.window.getBounds().x; item.y = item.window.getBounds().y; item.vx = -(item.vx || 1.1); item.vy = -(item.vy || .6); }
     else updateRemoteTodoPlacement(item);
   }
 }
@@ -304,7 +304,7 @@ function checkMeetings() {
   const own = petWindow.getBounds();
   for (const [id, item] of remoteWindows) {
     if (item.window.isDestroyed() || item.window.webContents.isLoading()) continue;
-    const close = charactersMeet(own, item.window.getBounds(), data.size);
+    const close = charactersMeet({ ...own, y: own.y + 300 }, item.window.getBounds(), data.size);
     if (!close) { meeting.delete(id); continue; }
     if (meeting.has(id)) continue;
     meeting.add(id);
@@ -717,10 +717,10 @@ function togglePanel(mode = 'tasks') {
 }
 function panelBounds(mode) {
   const { x, y } = petWindow.getBounds();
-  const area = screen.getDisplayNearestPoint({ x: x + 120, y: y + 192 - data.size / 2 }).workArea;
+  const area = screen.getDisplayNearestPoint({ x: x + 120, y: y + 492 - data.size / 2 }).workArea;
   const width = mode === 'history' ? Math.min(620, area.width - 16) : mode === 'wardrobe' ? Math.min(420, area.width - 16) : mode === 'settings' ? 280 : 240;
   const height = Math.min(mode === 'tasks' ? 400 : mode === 'history' ? 650 : mode === 'wardrobe' ? 520 : mode === 'settings' ? 400 : 66, area.height - 16);
-  const figureTop = y + 192 - data.size;
+  const figureTop = y + 492 - data.size;
   const placement = figureTop - height - 8 >= area.y ? 'above' : 'below';
   return { width, height, placement,
     x: Math.round(Math.max(area.x, Math.min(x + 120 - width / 2, area.x + area.width - width))),
@@ -766,8 +766,8 @@ app.whenReady().then(() => {
   if (data.speechExpiresAt && data.speechExpiresAt <= Date.now()) { data.speech = ''; data.speechExpiresAt = 0; saveData(); }
   else if (data.speechExpiresAt) scheduleSpeechClear();
   const area = selectedDisplay().workArea;
-  position = { x: area.x + area.width - 290, y: area.y + area.height - 310 };
-  petWindow = makeWindow('pet.html', { width: 240, height: 250, x: position.x, y: position.y,
+  position = { x: area.x + area.width - 290, y: area.y + area.height - 610 };
+  petWindow = makeWindow('pet.html', { width: 240, height: 550, x: position.x, y: position.y,
     frame: false, transparent: true, alwaysOnTop: data.alwaysOnTop, skipTaskbar: true, resizable: false,
     hasShadow: false, icon: path.join(__dirname, 'default-character.png') });
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'default-character.png')).resize({ width: 32, height: 32 }));
@@ -1135,5 +1135,6 @@ ipcMain.handle('friend-note-save', (event, text) => {
   notes[id] = text.slice(0, 1000);
   fs.writeFileSync(file, JSON.stringify(notes));
 });
+
 
 
