@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('pet', {
   load: () => ipcRenderer.invoke('load'),
   historyMonth: (year, month) => ipcRenderer.invoke('history-month', year, month),
+  openGuide: () => ipcRenderer.send('open-guide'),
   openHistory: () => ipcRenderer.send('open-history'),
   openWardrobe: () => ipcRenderer.send('open-wardrobe'),
   activateCharacter: id => ipcRenderer.invoke('activate-character', id),
@@ -49,6 +50,7 @@ contextBridge.exposeInMainWorld('pet', {
   hover: value => ipcRenderer.send('hover-pet', value),
   onChange: callback => ipcRenderer.on('data-changed', (_event, data) => callback(data))
 });
+
 
 
 

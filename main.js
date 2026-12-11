@@ -17,7 +17,7 @@ if (!singleInstance) app.quit();
 
 let petWindow;
 let tray;
-let panelWindow;
+let panelWindow; let guideWindow;
 let topWindow;
 let updateWindow;
 let panelMode;
@@ -742,6 +742,7 @@ app.whenReady().then(() => {
   fs.rmSync(aiKeyPath(), { force: true });
   refreshWorkAreas();
   for (const event of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(event, refreshWorkAreas);
+  const firstInstall = !fs.existsSync(dataPath()) && !fs.existsSync(sessionPath());
   data = loadData();
   if (process.argv.includes('--enable-auto-start')) data.autoLaunch = true;
   const updateCompleted = app.isPackaged && (data.lastVersion ? data.lastVersion !== app.getVersion() : data.sessions.length > 0);
@@ -789,6 +790,7 @@ app.whenReady().then(() => {
   });
   topWindow = makeWindow('top.html', { width: 100, height: 32, x: area.x + 6, y: area.y + area.height - 38,
     frame: false, transparent: true, alwaysOnTop: true, skipTaskbar: true, resizable: false, hasShadow: false });
+  if (firstInstall) petWindow.webContents.once('did-finish-load', () => { showGuide(); });
   if (updateCompleted) showUpdateNotice(app.getVersion(), true);
   setTimeout(() => { void cleanOldUpdates(); }, 30000);
   setInterval(refreshAllOnTop, 3000);
@@ -1138,3 +1140,12 @@ ipcMain.handle('friend-note-save', (event, text) => {
 
 
 
+
+function showGuide() {
+  if (guideWindow && !guideWindow.isDestroyed()) { guideWindow.show(); guideWindow.focus(); return; }
+  const area = selectedDisplay().workArea;
+  const width = Math.min(360, area.width), height = Math.min(710, area.height);
+  guideWindow = makeWindow('guide.html', { width, height, x: area.x + Math.round((area.width-width)/2), y: area.y + Math.round((area.height-height)/2), frame:false, transparent:true, alwaysOnTop:true, skipTaskbar:true, resizable:false, hasShadow:false });
+  guideWindow.on('closed', () => { guideWindow = null; });
+}
+ipcMain.on('open-guide', showGuide);
