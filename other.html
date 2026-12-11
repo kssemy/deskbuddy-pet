@@ -17,12 +17,12 @@
 @keyframes shake{25%{transform:translateX(-5px)}75%{transform:translateX(5px)}}
 #fallback{animation:float 2s ease-in-out infinite}
 #status{max-width:185px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#todo{position:absolute;left:8px;right:8px;bottom:calc(var(--size,130px) + 186px + var(--speech-height,0px));max-height:150px;padding:10px;border-radius:14px;background:#fffaf5;overflow:auto}
-#other.todo-below #todo{bottom:auto;top:400px}
-#todo h2{font-size:13px;margin:0 0 8px}#todo ul{padding-left:18px;margin:0}#todo li{margin:5px 0;overflow-wrap:anywhere}
+#todo,#friendInfo{position:absolute;left:8px;right:8px;bottom:calc(var(--size,130px) + 186px + var(--speech-height,0px));max-height:150px;padding:10px;border-radius:14px;background:#fffaf5;overflow:auto}
+#other.todo-below #todo,#other.todo-below #friendInfo{bottom:auto;top:400px}
+#friendInfo textarea{width:100%;height:65px;resize:vertical;max-height:90px;border:1px solid #dbc8b9;border-radius:6px;padding:5px;background:transparent;color:inherit;font:inherit;user-select:text}#friendInfo p{font-size:10px;margin:5px 0;color:#806b59}#todo h2{font-size:13px;margin:0 0 8px}#todo ul{padding-left:18px;margin:0}#todo li{margin:5px 0;overflow-wrap:anywhere}
 [hidden]{display:none!important}@keyframes float{50%{transform:translateY(-4px) rotate(1deg)}}
 </style>
-<div id="other"><div id="speech" hidden></div><div id="avatarBox"><img id="avatar" alt="" draggable="false" hidden><img id="fallback" src="default-character.png" alt="친구 캐릭터" draggable="false"></div><div id="status"></div><div id="todo" hidden><h2>TO DO</h2><ul></ul></div></div>
+<div id="other"><div id="speech" hidden></div><div id="avatarBox"><img id="avatar" alt="" draggable="false" hidden><img id="fallback" src="default-character.png" alt="친구 캐릭터" draggable="false"></div><div id="status"></div><div id="friendInfo" hidden><strong>친구 메모</strong><p>나만 보는 메모 · 이 PC에 저장</p><textarea id="friendNote" maxlength="1000" placeholder="예: 민수 / 24살" aria-label="나만 보는 친구 메모"></textarea></div><div id="todo" hidden><h2>TO DO</h2><ul></ul></div></div>
 <script>
 let baseAvatar='',friendPoses=[],friendPoseIndex=0,friendPoseActive=false,remoteExpiresAt=0,friendPoseIntervalSeconds=8,friendPoseTimer;
 function updateAvatarMetrics(){const image=document.querySelector('#avatar').hidden?document.querySelector('#fallback'):document.querySelector('#avatar'),size=Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--size'))||130,scale=size/Math.max(image.naturalWidth||size,image.naturalHeight||size);document.documentElement.style.setProperty('--avatar-width',`${(image.naturalWidth||size)*scale}px`);document.documentElement.style.setProperty('--avatar-height',`${(image.naturalHeight||size)*scale}px`)}
@@ -56,7 +56,7 @@ window.pet.onRemoteSize(size=>{document.documentElement.style.setProperty('--siz
 const other=document.querySelector('#other');
 let last=null,moved=false;
 document.addEventListener('dragstart',event=>event.preventDefault());
-function reportTodoBounds(){const todo=document.querySelector('#todo'),speech=document.querySelector('#speech'),size=Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--size'))||130;window.pet.remoteTodoBounds(todo.hidden?null:{left:todo.offsetLeft,right:todo.offsetLeft+todo.offsetWidth,top:todo.offsetTop,bottom:todo.offsetTop+todo.offsetHeight,aboveTop:364-size-(speech.hidden?0:speech.offsetHeight+6)-todo.offsetHeight})}
+function reportTodoBounds(){const todo=document.querySelector('#friendInfo').hidden?document.querySelector('#todo'):document.querySelector('#friendInfo'),speech=document.querySelector('#speech'),size=Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--size'))||130;window.pet.remoteTodoBounds(todo.hidden?null:{left:todo.offsetLeft,right:todo.offsetLeft+todo.offsetWidth,top:todo.offsetTop,bottom:todo.offsetTop+todo.offsetHeight,aboveTop:364-size-(speech.hidden?0:speech.offsetHeight+6)-todo.offsetHeight})}
 window.pet.onRemoteTodoPlacement(placement=>{other.classList.toggle('todo-below',placement==='below');reportTodoBounds()});
 other.addEventListener('pointermove',event=>{
  if(!last)return;
@@ -68,19 +68,27 @@ other.addEventListener('pointerdown',event=>{
  if(event.button!==0||!event.target.closest('#avatar:not([hidden]),#fallback:not([hidden])'))return;
  last={x:event.screenX,y:event.screenY};other.setPointerCapture(event.pointerId);window.pet.remoteDragState(true);
 });
-let clicks=0,clickTimer;
+let clicks=0,clickTimer,singleClickTimer;
+const info=document.querySelector('#friendInfo'),note=document.querySelector('#friendNote');
+note.addEventListener('input',()=>window.pet.saveFriendNote(note.value));
+window.pet.loadFriendNote().then(text=>note.value=text);
+new ResizeObserver(reportTodoBounds).observe(info);
 function endDrag(event){
  if(!last)return;
  const wasClick=!moved&&event.type==='pointerup';
  last=null;window.pet.remoteDragState(false);
  if(wasClick){
-  const todo=document.querySelector('#todo');todo.hidden=!todo.hidden;
-  reportTodoBounds();
+  clearTimeout(singleClickTimer);
+  if(clicks===1){info.hidden=true;const todo=document.querySelector('#todo');todo.hidden=!todo.hidden;reportTodoBounds()}
+  else if(clicks===0)singleClickTimer=setTimeout(()=>{document.querySelector('#todo').hidden=true;info.hidden=!info.hidden;reportTodoBounds()},300);
   clicks++;clearTimeout(clickTimer);clickTimer=setTimeout(()=>clicks=0,800);
   if(clicks>=3){clicks=0;window.pet.pokeFriend()}
  }
 }
 other.addEventListener('pointerup',endDrag);
 other.addEventListener('pointercancel',endDrag);
+other.addEventListener('lostpointercapture',endDrag);
+window.addEventListener('blur',()=>{last=null;window.pet.remoteDragState(false)});
 window.pet.onReaction(value=>{const name=value==='glow'?'glowing':value==='highfive'?'highfive':'shaking';other.classList.remove(name);void other.offsetWidth;other.classList.add(name);setTimeout(()=>other.classList.remove(name),1200)});
 </script></html>
+

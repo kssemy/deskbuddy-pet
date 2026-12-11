@@ -19,6 +19,8 @@ contextBridge.exposeInMainWorld('pet', {
   resizePanel: height => ipcRenderer.send('resize-panel', height),
   connectPet: (name, pin, register) => ipcRenderer.invoke('connect-pet', name, pin, register),
   disconnectPet: () => ipcRenderer.invoke('disconnect-pet'),
+  loadFriendNote: () => ipcRenderer.invoke('friend-note-load'),
+  saveFriendNote: text => ipcRenderer.invoke('friend-note-save', text),
   onRemote: callback => ipcRenderer.on('remote-update', (_event, data) => callback(data)),
   onRemotePoses: callback => ipcRenderer.on('remote-poses', (_event, poses) => callback(poses)),
   onRemoteSize: callback => ipcRenderer.on('remote-size', (_event, size) => callback(size)),
@@ -47,5 +49,6 @@ contextBridge.exposeInMainWorld('pet', {
   hover: value => ipcRenderer.send('hover-pet', value),
   onChange: callback => ipcRenderer.on('data-changed', (_event, data) => callback(data))
 });
+
 
 

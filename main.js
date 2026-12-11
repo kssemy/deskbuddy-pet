@@ -26,7 +26,7 @@ let data;
 let charactersHidden = false;
 let visibilityActivated = false;
 let position;
-let ownDragStart;
+let ownDragStart; let ownDragAt = 0;
 let workAreas = [];
 const friendVisual = () => ({ left: (190 - data.size) / 2, right: (190 + data.size) / 2,
   top: 381 - data.size, bottom: 395 });
@@ -244,6 +244,7 @@ function placeWindow(window, x, y) {
   }
 }
 function movePet() {
+  if (ownDragStart && Date.now() - ownDragAt > 15000) { ownDragStart = null; dragging = false; }
   if (ownPinned || dragging || ownDragStart || panelWindow || Date.now() < moveErrorUntil || !petWindow || petWindow.isDestroyed()) return;
   const cursor = screen.getCursorScreenPoint();
   const window = petWindow.getBounds();
@@ -279,6 +280,7 @@ function moveRemotePets() {
   }
   for (const item of remoteWindows.values()) {
     if (item.window.isDestroyed()) continue;
+    if (item.dragging && Date.now() - (item.dragAt || 0) > 15000) { item.dragging = false; item.dragStart = null; }
     const bounds = item.window.getBounds();
     const overFigure = cursor.x >= bounds.x + visual.left && cursor.x <= bounds.x + visual.right &&
       cursor.y >= bounds.y + visual.top && cursor.y <= bounds.y + visual.bottom;
@@ -517,6 +519,25 @@ async function latestRelease() {
     asset: release.assets?.find(asset => asset.name === (process.platform === 'darwin'
       ? `DeskBuddy-Mac-${latest}.zip` : `DeskBuddy-Windows-${latest}.zip`)) };
 }
+async function cleanOldUpdates() {
+  if (!app.isPackaged || process.platform !== 'win32') return;
+  const root = path.resolve(app.getPath('userData'), 'updates');
+  const current = path.resolve(path.dirname(process.execPath));
+  // Only retire updater-owned version folders after the new app has started.
+  if (path.dirname(current) !== root || path.basename(current) !== 'v' + app.getVersion()) return;
+  const entries = await fs.promises.readdir(root, { withFileTypes: true }).catch(() => []);
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !/^v\d+\.\d+\.\d+$/.test(entry.name)) continue;
+    const folder = path.resolve(root, entry.name);
+    if (folder === current || path.dirname(folder) !== root) continue;
+    if (entry.name.slice(1).localeCompare(app.getVersion(), undefined, { numeric: true }) >= 0) continue;
+    try {
+      const pkg = JSON.parse(await fs.promises.readFile(path.join(folder, 'resources', 'app', 'package.json'), 'utf8'));
+      if (pkg.name !== 'workbuddy-pet-prototype' || 'v' + pkg.version !== entry.name) continue;
+      await fs.promises.rm(folder, { recursive: true, force: true, maxRetries: 2, retryDelay: 500 });
+    } catch { /* Locked old app files are retried on the next launch. */ }
+  }
+}
 let installingUpdate = false;
 async function installUpdate(release) {
   if (installingUpdate || !release.update || !release.asset) return;
@@ -657,8 +678,8 @@ function arrangeHome(side = 'left') {
   visibilityActivated = true;
   topWindow?.webContents.send('characters-hidden', false);
   const friends = [...remoteWindows.values()].filter(item => !item.window.isDestroyed());
-  ownPinned = true;
-  for (const item of friends) item.pinned = true;
+  ownPinned = false;
+  for (const item of friends) { item.pinned = false; item.dragging = false; item.dragStart = null; }
   const area = selectedDisplay().workArea;
   [petWindow, ...friends.map(item => item.window)].forEach((win, index) => {
     win.showInactive();
@@ -761,7 +782,7 @@ app.whenReady().then(() => {
   petWindow.on('restore', () => { refreshAllOnTop(true); void checkForRunningUpdate(); });
   petWindow.webContents.on('context-menu', () => {
     Menu.buildFromTemplate([
-      { label: ownPinned ? '자동 이동 다시 켜기' : '여기에 고정', click: () => { ownPinned = !ownPinned; data.ownPinned = ownPinned; saveData(); } },
+      { label: ownPinned ? '자동 이동 다시 켜기' : '여기에 고정', click: () => { ownPinned = !ownPinned; ownDragStart = null; dragging = false; data.ownPinned = ownPinned; saveData(); } },
       { label: '설정', click: () => togglePanel('settings') },
       { label: '종료', click: () => app.quit() }
     ]).popup({ window: petWindow });
@@ -769,6 +790,7 @@ app.whenReady().then(() => {
   topWindow = makeWindow('top.html', { width: 100, height: 32, x: area.x + 6, y: area.y + area.height - 38,
     frame: false, transparent: true, alwaysOnTop: true, skipTaskbar: true, resizable: false, hasShadow: false });
   if (updateCompleted) showUpdateNotice(app.getVersion(), true);
+  setTimeout(() => { void cleanOldUpdates(); }, 30000);
   setInterval(refreshAllOnTop, 3000);
   movement = setInterval(() => { movePet(); moveRemotePets(); checkMeetings(); }, 60);
   remoteTimer = setInterval(syncRemote, 30000);
@@ -1045,13 +1067,14 @@ function updateRemoteTodoPlacement(item) {
 ipcMain.on('remote-drag-state', (event, value) => {
   const item = remoteItemFor(event.sender);
   if (!item) return;
-  item.dragging = !!value;
+  item.dragAt = Date.now(); item.dragging = !!value;
   if (item.dragging) { item.dragStart = item.window.getBounds(); item.window.setIgnoreMouseEvents(false); }
   else { item.dragStart = null; item.window.setIgnoreMouseEvents(!item.hovered, { forward: true }); }
 });
 ipcMain.on('remote-drag', (event, dx, dy) => {
   const item = remoteItemFor(event.sender);
   if (!item || !item.dragging || !item.dragStart || !Number.isFinite(dx) || !Number.isFinite(dy)) return;
+  item.dragAt = Date.now();
   const visual = friendVisual();
   const b = envelope(workAreas, visual);
   const x = Math.max(b.minX, Math.min(b.maxX, item.dragStart.x + dx));
@@ -1059,14 +1082,14 @@ ipcMain.on('remote-drag', (event, dx, dy) => {
   const fitted = fitToDisplays(x, y, workAreas, visual);
   if (placeWindow(item.window, fitted.x, fitted.y)) { item.x = fitted.x; item.y = fitted.y; updateRemoteTodoPlacement(item); }
 });
-ipcMain.on('drag-pet-start', event => { if (event.sender === petWindow?.webContents) ownDragStart = petWindow.getBounds(); });
+ipcMain.on('drag-pet-start', event => { if (event.sender === petWindow?.webContents) ownDragStart = petWindow.getBounds(); ownDragAt = Date.now(); });
 ipcMain.on('drag-pet-end', event => { if (event.sender === petWindow?.webContents) ownDragStart = null; });
 ipcMain.on('drag-pet', (event, dx, dy) => {
   if (event.sender !== petWindow?.webContents || !ownDragStart) return;
   if (!petWindow || petWindow.isDestroyed()) return;
   if (!Number.isFinite(Number(dx)) || !Number.isFinite(Number(dy))) return;
   if (panelWindow && !panelWindow.isDestroyed()) panelWindow.close();
-  dragging = true;
+  ownDragAt = Date.now(); dragging = true;
   const [x, y] = petWindow.getPosition();
   const b = petBounds();
   const candidate = { x: Math.max(b.minX, Math.min(b.maxX, ownDragStart.x + Number(dx))),
@@ -1096,4 +1119,20 @@ app.on('window-all-closed', () => app.quit());
 
 
 
+
+
+function friendNoteId(sender) { return [...remoteWindows].find(([, item]) => item.window.webContents === sender)?.[0]; }
+ipcMain.handle('friend-note-load', event => {
+  const id = friendNoteId(event.sender);
+  if (!id) return '';
+  try { return JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'private-friend-notes.json'), 'utf8'))[id] || ''; } catch { return ''; }
+});
+ipcMain.handle('friend-note-save', (event, text) => {
+  const id = friendNoteId(event.sender);
+  if (!id || typeof text !== 'string') return;
+  const file = path.join(app.getPath('userData'), 'private-friend-notes.json');
+  let notes = {}; try { notes = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
+  notes[id] = text.slice(0, 1000);
+  fs.writeFileSync(file, JSON.stringify(notes));
+});
 

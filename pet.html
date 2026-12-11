@@ -14,9 +14,9 @@
     animation: float 2s ease-in-out infinite; }
   #figure:active,#fallback:active { cursor: grabbing; }
   #speech { position: absolute; bottom: calc(var(--size, 130px) + 64px); left: 50%; transform: translateX(-50%); opacity: var(--bubble-opacity, 1);
-    width: max-content; max-width: 170px; max-height: 55px; overflow: hidden;
+    width: max-content; max-width: calc(var(--size,130px) + 40px); max-height: 55px; overflow: hidden;
     padding: 6px 8px; border: 0; border-radius: 12px; background: #fffaf5;
-    color: #4f3b31; font: 12px/1.3 sans-serif; overflow-wrap: anywhere; pointer-events: none; }
+    color: #4f3b31; font: clamp(9px,calc(var(--size,130px) * .0923),15px)/1.3 sans-serif; overflow-wrap: anywhere; pointer-events: none; }
   #speech.temporary { background: #ffe5bf; }
   #speech.popping{overflow:visible;animation:pop .5s ease-out forwards}
   #speech.popping:after{content:'💥';position:absolute;left:50%;top:50%;font-size:22px;animation:burst .5s ease-out forwards}
@@ -136,6 +136,8 @@
     }
   });
   petElement.addEventListener('pointerup', () => { last = null; window.pet.dragEnd(); });
+  window.addEventListener('blur', () => { last = null; window.pet.dragEnd(); });
+  petElement.addEventListener('lostpointercapture', () => { last = null; window.pet.dragEnd(); });
   petElement.addEventListener('pointercancel', () => { last = null; window.pet.dragEnd(); });
   petElement.addEventListener('click', event => { if (!moved && [image, fallback].includes(event.target)) window.pet.togglePanel(); });
   chatButton.addEventListener('pointerdown', event => event.stopPropagation());
@@ -148,3 +150,4 @@
   window.pet.onReaction(value=>{const name=value==='glow'?'glowing':value==='highfive'?'highfive':'shaking';petElement.classList.remove(name);void petElement.offsetWidth;petElement.classList.add(name);setTimeout(()=>petElement.classList.remove(name),1200)});
 </script>
 </html>
+
