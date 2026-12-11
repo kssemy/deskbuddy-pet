@@ -198,6 +198,7 @@ function saveData() {
 function publicData() {
   const wardrobe = wardrobeData();
   return { ...data, platform: process.platform, image: imageUrl(visibleImagePath(displayImagePath())),
+    displays: screen.getAllDisplays().map((display, index) => ({ id: String(display.id), label: '모니터 ' + (index + 1) + (display.id === screen.getPrimaryDisplay().id ? ' · 주 모니터' : '') + ' (' + display.size.width + '×' + display.size.height + ')' })),
     wardrobe,
     workStatus: workState(new Date(), data),
     remote: { connected: !!remoteSession, name: remoteSession?.name || '', error: remoteError,
@@ -217,7 +218,17 @@ function ownVisual() {
   const left = (240 - data.size) / 2;
   return { left, right: left + data.size, top: 192 - data.size, bottom: 215 };
 }
-function refreshWorkAreas() { workAreas = screen.getAllDisplays().map(display => display.workArea); }
+function selectedDisplay() { return screen.getAllDisplays().find(display => String(display.id) === String(data?.monitorId)) || screen.getPrimaryDisplay(); }
+function positionControls() {
+  const area = selectedDisplay().workArea;
+  if (topWindow && !topWindow.isDestroyed()) topWindow.setPosition(area.x + 6, area.y + area.height - 38);
+  if (updateWindow && !updateWindow.isDestroyed()) updateWindow.setPosition(area.x + 80, area.y + area.height - 84);
+}
+function refreshWorkAreas() {
+  workAreas = screen.getAllDisplays().map(display => display.workArea);
+  positionControls();
+  if (data) broadcast();
+}
 function placeWindow(window, x, y) {
   x = Math.round(x); y = Math.round(y);
   if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y) ||
@@ -428,7 +439,7 @@ async function refreshFriendPoses(id, item, revision) {
 }
 function showRemotePets(rows, fullSnapshot = true) {
   const active = new Set();
-  const area = screen.getPrimaryDisplay().workArea;
+  const area = selectedDisplay().workArea;
   for (const row of rows) {
     if (row.member_id === remoteSession?.id) continue;
     const observed = observedPresence.get(row.member_id);
@@ -573,7 +584,7 @@ async function checkForRunningUpdate(force = false) {
 }
 function showUpdateNotice(version, done = false) {
   if (updateWindow && !updateWindow.isDestroyed()) return;
-  const area = screen.getPrimaryDisplay().workArea;
+  const area = selectedDisplay().workArea;
   updateWindow = makeWindow('update.html', { width: 240, height: 78,
     x: area.x + 80, y: area.y + area.height - 84, frame: false, transparent: true,
     alwaysOnTop: true, skipTaskbar: true, resizable: false, hasShadow: false },
@@ -648,7 +659,7 @@ function arrangeHome(side = 'left') {
   const friends = [...remoteWindows.values()].filter(item => !item.window.isDestroyed());
   ownPinned = true;
   for (const item of friends) item.pinned = true;
-  const area = screen.getPrimaryDisplay().workArea;
+  const area = selectedDisplay().workArea;
   [petWindow, ...friends.map(item => item.window)].forEach((win, index) => {
     win.showInactive();
     const visual = win === petWindow ? ownVisual() : friendVisual();
@@ -733,7 +744,7 @@ app.whenReady().then(() => {
   workTimer = setInterval(() => { activeSession.lastSeenAt = Date.now(); saveData(); }, 10000);
   if (data.speechExpiresAt && data.speechExpiresAt <= Date.now()) { data.speech = ''; data.speechExpiresAt = 0; saveData(); }
   else if (data.speechExpiresAt) scheduleSpeechClear();
-  const area = screen.getPrimaryDisplay().workArea;
+  const area = selectedDisplay().workArea;
   position = { x: area.x + area.width - 290, y: area.y + area.height - 310 };
   petWindow = makeWindow('pet.html', { width: 240, height: 250, x: position.x, y: position.y,
     frame: false, transparent: true, alwaysOnTop: data.alwaysOnTop, skipTaskbar: true, resizable: false,
@@ -915,6 +926,10 @@ ipcMain.handle('set-settings', async (_event, settings) => {
   for (const item of remoteWindows.values()) item.window.webContents.send('remote-size', data.size);
   for (const key of ['workStart', 'workEnd', 'lunchStart', 'lunchEnd'])
     if (/^([01]\d|2[0-3]):[0-5]\d$/.test(settings[key])) data[key] = settings[key];
+  const monitorChanged = String(data.monitorId || '') !== String(settings.monitorId || '');
+  data.monitorId = screen.getAllDisplays().some(display => String(display.id) === String(settings.monitorId)) ? String(settings.monitorId) : '';
+  positionControls();
+  if (monitorChanged) arrangeHome();
   data.followMouse = !!settings.followMouse;
   data.alwaysOnTop = !!settings.alwaysOnTop;
   data.autoLaunch = process.platform === 'win32' && !!settings.autoLaunch;
@@ -1078,6 +1093,7 @@ app.on('before-quit', event => {
   if (activeSession) { activeSession.endedAt = Date.now(); activeSession.lastSeenAt = activeSession.endedAt; saveData(); activeSession = null; }
 });
 app.on('window-all-closed', () => app.quit());
+
 
 
 
