@@ -496,9 +496,9 @@ function showRemotePets(rows, fullSnapshot = true) {
     const observed = observedPresence.get(row.member_id);
     const now = Date.now();
     const changed = observed && observed.stamp !== row.updated_at;
-    const seenAt = !fullSnapshot || changed ? now : observed?.seenAt ?? (Math.abs(now - Date.parse(row.updated_at)) <= 40000 ? now : 0);
+    const seenAt = !fullSnapshot || changed ? now : observed?.seenAt ?? (Math.abs(now - Date.parse(row.updated_at)) <= 90000 ? now : 0);
     observedPresence.set(row.member_id, { stamp: row.updated_at, seenAt });
-    if (!seenAt || now - seenAt > 60000) continue;
+    if (!seenAt || now - seenAt > 90000) continue;
     active.add(row.member_id);
     onlineFriends.set(row.member_id, row);
     if (data.hiddenFriends?.includes(row.member_id)) continue;
@@ -586,6 +586,7 @@ function syncRemote() {
   return remoteSyncQueue;
 }
 let friendSnapshotSession = null;
+let lastFriendCheck = 0;
 async function refreshFriends() {
   const session = remoteSession;
   if (!session) return;
@@ -593,6 +594,38 @@ async function refreshFriends() {
   if (remoteSession !== session) return;
   showRemotePets(rows || []);
   friendSnapshotSession = session;
+  lastFriendCheck = Date.now();
+}
+async function reconcileFriends(session) {
+  // Older clients can update the database without sending a realtime event.
+  const rows = await remoteApi('/pet_presence?select=member_id,updated_at');
+  if (remoteSession !== session) return;
+  const now = Date.now();
+  const missing = [];
+  const active = new Set();
+  for (const row of rows || []) {
+    if (row.member_id === session.id) continue;
+    const observed = observedPresence.get(row.member_id);
+    const changed = observed && observed.stamp !== row.updated_at;
+    const seenAt = changed ? now : observed?.seenAt || Date.parse(row.updated_at);
+    observedPresence.set(row.member_id, { stamp: row.updated_at, seenAt });
+    if (!Number.isFinite(seenAt) || Math.abs(now - seenAt) > 90000) continue;
+    active.add(row.member_id);
+    if (!onlineFriends.has(row.member_id)) missing.push(row.member_id);
+  }
+  for (const id of onlineFriends.keys()) {
+    if (active.has(id)) continue;
+    remoteWindows.get(id)?.window.close();
+    remoteWindows.delete(id);
+    onlineFriends.delete(id);
+    meeting.delete(id);
+  }
+  if (missing.length) {
+    const ids = missing.map(id => '"' + id.replace(/["\\]/g, '\\$&') + '"').join(',');
+    const details = await remoteApi('/pet_presence?select=*&member_id=in.' + encodeURIComponent('(' + ids + ')'));
+    if (remoteSession === session) showRemotePets(details || [], false);
+  }
+  lastFriendCheck = now;
 }
 async function latestRelease() {
   const response = await fetch(RELEASE_API.replace(/\/latest$/, '?per_page=100'), { headers: { 'User-Agent': 'DeskBuddy' }, signal: AbortSignal.timeout(8000) });
@@ -733,19 +766,18 @@ async function sendRemote() {
     broadcastDeskBuddyEvent({ type: changed ? 'presence' : 'heartbeat', member_id: session.id });
   } catch (error) { publishError = error; }
   if (remoteSession !== session) return;
-  if (friendSnapshotSession !== session) {
-    try { await refreshFriends(); }
-    catch (error) { remoteChecked = false; remoteError = error.message; broadcast(); return; }
-  }
-  if (changed) try {
-    const rows = await remoteApi('/pet_presence?select=*&member_id=eq.' + encodeURIComponent(session.id));
+  try {
+    if (friendSnapshotSession !== session) await refreshFriends();
+    else if (Date.now() - lastFriendCheck >= 25000) await reconcileFriends(session);
     if (remoteSession !== session) return;
-    showRemotePets(rows || [], false);
     remoteChecked = true;
     remoteError = publishError ? `내 접속 상태 전송 재시도 중: ${publishError.message}` : '';
-    broadcast();
-  } catch (error) { remoteChecked = false; remoteError = error.message; broadcast(); }
-  else if (publishError) { remoteChecked = false; remoteError = publishError.message; broadcast(); }
+  } catch (error) {
+    if (remoteSession !== session) return;
+    remoteChecked = false;
+    remoteError = error.message;
+  }
+  broadcast();
 }
 
 function makeWindow(file, options, query) {
