@@ -67,6 +67,7 @@ let stopReleaseEvents;
 let lastReleaseHint = '';
 let remoteSyncQueue = null;
 let lastPublishedPresence = '';
+const onlineFriends = new Map();
 const observedPresence = new Map();
 let poseSyncQueue = Promise.resolve();
 let reaction = null;
@@ -219,7 +220,7 @@ function publicData() {
     wardrobe,
     workStatus: workState(new Date(), data),
     remote: { connected: !!remoteSession, name: remoteSession?.name || '', error: remoteError,
-      checked: remoteChecked, friendCount: remoteWindows.size },
+      checked: remoteChecked, friendCount: onlineFriends.size, friends: [...onlineFriends.values()].map(row => ({ id: row.member_id, name: row.name || row.member_id, hidden: !!data.hiddenFriends?.includes(row.member_id) })) },
     poses: wardrobe.find(item => item.id === data.currentCharacterId)?.poses || [],
     poseIntervalSeconds: poseIntervalSecondsFor(data.currentCharacterId) };
 }
@@ -487,6 +488,7 @@ async function refreshFriendPoses(id, item, revision) {
   finally { if (item.loadingPoseRevision === revision) item.loadingPoseRevision = null; }
 }
 function showRemotePets(rows, fullSnapshot = true) {
+  if (!remoteSession) return;
   const active = new Set();
   const area = selectedDisplay().workArea;
   for (const row of rows) {
@@ -497,8 +499,9 @@ function showRemotePets(rows, fullSnapshot = true) {
     const seenAt = !fullSnapshot || changed ? now : observed?.seenAt ?? (Math.abs(now - Date.parse(row.updated_at)) <= 40000 ? now : 0);
     observedPresence.set(row.member_id, { stamp: row.updated_at, seenAt });
     if (!seenAt || now - seenAt > 60000) continue;
-    if (data.hiddenFriends?.includes(row.member_id)) continue;
     active.add(row.member_id);
+    onlineFriends.set(row.member_id, row);
+    if (data.hiddenFriends?.includes(row.member_id)) continue;
     let item = remoteWindows.get(row.member_id);
     if (!item) {
       const x = area.x + Math.round(Math.random() * Math.max(0, area.width - 190));
@@ -522,26 +525,48 @@ function showRemotePets(rows, fullSnapshot = true) {
       window.setIgnoreMouseEvents(true, { forward: true });
       window.webContents.on('context-menu', () => Menu.buildFromTemplate([
         { label: item.pinned ? '자동 이동 다시 켜기' : '여기에 고정', click: () => { item.pinned = !item.pinned; } },
-        { label: '이 친구만 내 화면에서 숨기기', click: () => {
-          data.hiddenFriends = [...new Set([...(data.hiddenFriends || []), row.member_id])];
-          remoteWindows.delete(row.member_id);
-          meeting.delete(row.member_id);
-          window.close();
-          saveData();
-        } }
+        { label: '이 친구만 내 화면에서 숨기기', click: () => setFriendVisible(row.member_id, false) }
       ]).popup({ window }));
       window.webContents.once('did-finish-load', () => { window.webContents.send('remote-update', { ...row, displaySize: data.size }); showReaction(row, window); void refreshFriendPoses(row.member_id, item, row.public_tasks?.find(task => task.type === 'poses')?.revision || ''); });
     } else { item.window.webContents.send('remote-update', { ...row, displaySize: data.size }); showReaction(row, item.window); }
     if (item.window.webContents.isLoading() === false) void refreshFriendPoses(row.member_id, item, row.public_tasks?.find(task => task.type === 'poses')?.revision || '');
   }
   if (fullSnapshot) {
+    for (const id of onlineFriends.keys()) if (!active.has(id)) onlineFriends.delete(id);
     const presentIds = new Set(rows.map(row => row.member_id));
     for (const id of observedPresence.keys()) if (!presentIds.has(id)) observedPresence.delete(id);
     for (const [id, item] of remoteWindows) if (!active.has(id)) { item.window.close(); remoteWindows.delete(id); meeting.delete(id); }
   } else for (const row of rows) if (row.member_id !== remoteSession?.id && !active.has(row.member_id)) {
+    onlineFriends.delete(row.member_id);
     remoteWindows.get(row.member_id)?.window.close(); remoteWindows.delete(row.member_id); observedPresence.delete(row.member_id); meeting.delete(row.member_id);
   }
 }
+function setFriendVisible(id, visible) {
+  if (!onlineFriends.has(id)) return;
+  const hidden = new Set(data.hiddenFriends || []);
+  if (visible) {
+    hidden.delete(id);
+  } else {
+    hidden.add(id);
+    remoteWindows.get(id)?.window.close();
+    remoteWindows.delete(id);
+    meeting.delete(id);
+  }
+  data.hiddenFriends = [...hidden];
+  if (visible) showRemotePets([onlineFriends.get(id)], false);
+  saveData();
+}
+function restoreFriends() {
+  const hidden = data.hiddenFriends || [];
+  data.hiddenFriends = [];
+  showRemotePets(hidden.map(id => onlineFriends.get(id)).filter(Boolean), false);
+  saveData();
+}
+ipcMain.on('friend-visibility', (event, id, visible) => {
+  if (event.sender !== panelWindow?.webContents) return;
+  if (id === null) restoreFriends();
+  else setFriendVisible(id, visible === true);
+});
 function showReaction(row, window) {
   const events = Array.isArray(row.public_tasks) ? row.public_tasks.filter(task => task && task.type && Date.now() - Number(task.createdAt) < 30000) : [];
   for (const event of events) {
@@ -849,11 +874,7 @@ app.whenReady().then(() => {
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'default-character.png')).resize({ width: 32, height: 32 }));
   tray.setToolTip('DeskBuddy');
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: '숨긴 친구 모두 다시 표시', click: () => {
-      data.hiddenFriends = [];
-      saveData();
-      void syncRemote();
-    } },
+    { label: '숨긴 친구 모두 다시 표시', click: restoreFriends },
     { label: '캐릭터 맨 위로', click: () => { refreshAllOnTop(true); void checkForRunningUpdate(); } },
     { label: '설정', click: () => togglePanel('settings') },
     { label: '종료', click: () => app.quit() }
@@ -883,10 +904,10 @@ app.whenReady().then(() => {
       void checkForRunningUpdate(true);
     }
     if (event.type === 'presence' && event.member_id && event.member_id !== remoteSession?.id)
-      void remoteApi('/pet_presence?select=*&member_id=eq.' + encodeURIComponent(event.member_id)).then(rows => showRemotePets(rows || [], false)).catch(() => {});
-    if (event.type === 'heartbeat' && event.member_id && event.member_id !== remoteSession?.id && !remoteWindows.has(event.member_id))
-      void remoteApi('/pet_presence?select=*&member_id=eq.' + encodeURIComponent(event.member_id)).then(rows => showRemotePets(rows || [], false)).catch(() => {});
-    if (event.type === 'heartbeat' && event.member_id && remoteWindows.has(event.member_id)) {
+      void remoteApi('/pet_presence?select=*&member_id=eq.' + encodeURIComponent(event.member_id)).then(rows => { showRemotePets(rows || [], false); broadcast(); }).catch(() => {});
+    if (event.type === 'heartbeat' && event.member_id && event.member_id !== remoteSession?.id && !onlineFriends.has(event.member_id))
+      void remoteApi('/pet_presence?select=*&member_id=eq.' + encodeURIComponent(event.member_id)).then(rows => { showRemotePets(rows || [], false); broadcast(); }).catch(() => {});
+    if (event.type === 'heartbeat' && event.member_id && onlineFriends.has(event.member_id)) {
       const observed = observedPresence.get(event.member_id);
       if (observed) observed.seenAt = Date.now();
     }
@@ -1120,6 +1141,8 @@ ipcMain.handle('disconnect-pet', async () => {
   saveRemoteSession();
   for (const item of remoteWindows.values()) item.window.close();
   remoteWindows.clear();
+  onlineFriends.clear();
+  observedPresence.clear();
   remoteChecked = false;
   remoteError = '';
   broadcast();

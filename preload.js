@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld('pet', {
   setPoseSpeed: (id, direction) => ipcRenderer.invoke('set-pose-speed', id, direction),
   resizePanel: height => ipcRenderer.send('resize-panel', height),
   connectPet: (name, pin, register) => ipcRenderer.invoke('connect-pet', name, pin, register),
+  friendVisibility: (id, visible) => ipcRenderer.send('friend-visibility', id, visible),
   disconnectPet: () => ipcRenderer.invoke('disconnect-pet'),
   loadFriendNote: () => ipcRenderer.invoke('friend-note-load'),
   saveFriendNote: text => ipcRenderer.invoke('friend-note-save', text),
