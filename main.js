@@ -1,4 +1,4 @@
-const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, safeStorage, screen, shell, Tray } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, powerMonitor, safeStorage, screen, shell, Tray } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -753,13 +753,15 @@ function makeWindow(file, options, query) {
     show: false, webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
     ...options
   });
+  win.on('show', () => keepOnTop(win));
   win.loadFile(path.join(__dirname, file), query ? { query } : undefined);
-  win.webContents.once('did-finish-load', () => { if (charactersHidden && file === 'other.html') return; if (['pet.html', 'other.html', 'top.html', 'update.html'].includes(file)) win.showInactive(); else win.show(); keepOnTop(win); });
+  win.webContents.once('did-finish-load', () => { if (charactersHidden && file === 'other.html') return; if (['pet.html', 'other.html', 'top.html', 'update.html'].includes(file)) win.showInactive(); else win.show(); });
   return win;
 }
+const overlayLevel = process.platform === 'win32' ? 'screen-saver' : 'floating';
 function keepOnTop(win) {
   if (!win || win.isDestroyed() || !win.isVisible() || (win !== topWindow && win !== updateWindow && !data.alwaysOnTop)) return;
-  win.setAlwaysOnTop(true, 'floating');
+  win.setAlwaysOnTop(true, overlayLevel);
   win.moveTop();
 }
 function refreshAllOnTop(bringForward = false) {
@@ -838,7 +840,8 @@ app.whenReady().then(() => {
   if (!singleInstance) return;
   fs.rmSync(aiKeyPath(), { force: true });
   refreshWorkAreas();
-  for (const event of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(event, refreshWorkAreas);
+  for (const event of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(event, () => { refreshWorkAreas(); refreshAllOnTop(); });
+  for (const event of ['resume', 'unlock-screen']) powerMonitor.on(event, () => refreshAllOnTop());
   const firstInstall = !fs.existsSync(dataPath()) && !fs.existsSync(sessionPath());
   data = loadData();
   if (data.monitorId && !data.monitorHint) rememberMonitor(data.monitorId);
@@ -1059,7 +1062,7 @@ ipcMain.handle('set-settings', async (_event, settings) => {
   data.completedTodos = settings.completedTodos === 'hide' ? 'hide' : 'bottom';
   if (/^#[0-9a-fA-F]{6}$/.test(settings.glowColor)) data.glowColor = settings.glowColor;
   for (const win of [petWindow, panelWindow, ...[...remoteWindows.values()].map(item => item.window)])
-    if (win && !win.isDestroyed()) win.setAlwaysOnTop(data.alwaysOnTop, 'floating');
+    if (win && !win.isDestroyed()) win.setAlwaysOnTop(data.alwaysOnTop, overlayLevel);
   if (data.alwaysOnTop) refreshAllOnTop();
   syncWindowsStartup();
   saveData();
