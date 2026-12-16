@@ -1,6 +1,8 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('pet', {
+  selectMonitor: id => ipcRenderer.send('select-monitor', id),
+  ownHitRects: rects => ipcRenderer.send('own-hit-rects', rects),
   load: () => ipcRenderer.invoke('load'),
   historyMonth: (year, month) => ipcRenderer.invoke('history-month', year, month),
   openGuide: () => ipcRenderer.send('open-guide'),

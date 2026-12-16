@@ -34,6 +34,23 @@ let velocity = { x: 1.1, y: 0.6 };
 let paused = false;
 let dragging = false;
 let ownPinned = false;
+let alignedSide;
+let ownHitRects = [];
+let ownInteractive = false;
+ipcMain.on('own-hit-rects', (event, rects) => {
+  if (event.sender === petWindow?.webContents) ownHitRects = rects;
+});
+function updateOwnInput() {
+  if (!petWindow || petWindow.isDestroyed() || !petWindow.isVisible()) return;
+  const point = screen.getCursorScreenPoint();
+  const bounds = petWindow.getBounds();
+  const x = point.x - bounds.x, y = point.y - bounds.y;
+  const active = !!ownDragStart || dragging || ownHitRects.some(r => x >= r.left && x < r.right && y >= r.top && y < r.bottom);
+  if (active !== ownInteractive) {
+    ownInteractive = active;
+    petWindow.setIgnoreMouseEvents(!active, { forward: true });
+  }
+}
 let lastCursorPoint;
 let lastCursorMovedAt = 0;
 let movement;
@@ -197,7 +214,7 @@ function saveData() {
 }
 function publicData() {
   const wardrobe = wardrobeData();
-  return { ...data, platform: process.platform, image: imageUrl(visibleImagePath(displayImagePath())),
+  return { ...data, monitorId: String(preferredDisplay()?.id ?? data.monitorId ?? ''), platform: process.platform, image: imageUrl(visibleImagePath(displayImagePath())),
     displays: screen.getAllDisplays().map((display, index) => ({ id: String(display.id), label: '모니터 ' + (index + 1) + (display.id === screen.getPrimaryDisplay().id ? ' · 주 모니터' : '') + ' (' + display.size.width + '×' + display.size.height + ')' })),
     wardrobe,
     workStatus: workState(new Date(), data),
@@ -218,16 +235,46 @@ function ownVisual() {
   const left = (240 - data.size) / 2;
   return { left, right: left + data.size, top: 492 - data.size, bottom: 515 };
 }
-function selectedDisplay() { return screen.getAllDisplays().find(display => String(display.id) === String(data?.monitorId)) || screen.getPrimaryDisplay(); }
+function preferredDisplay() {
+  if (!data?.monitorId) return null;
+  const displays = screen.getAllDisplays();
+  const exact = displays.find(display => String(display.id) === data.monitorId);
+  if (exact) return exact;
+  const hint = data.monitorHint;
+  if (!hint) return null;
+  const matches = displays.filter(display => display.label === hint.label);
+  return matches.find(display => display.bounds.x === hint.x && display.bounds.y === hint.y)
+    || (matches.length === 1 ? matches[0] : null);
+}
+function selectedDisplay() { return preferredDisplay() || screen.getPrimaryDisplay(); }
+function rememberMonitor(id) {
+  const display = screen.getAllDisplays().find(item => String(item.id) === id);
+  if (id && !display) return;
+  data.monitorId = id;
+  data.monitorHint = display ? { label: display.label, x: display.bounds.x, y: display.bounds.y } : null;
+}
+ipcMain.on('select-monitor', (event, id) => {
+  if (event.sender !== panelWindow?.webContents) return;
+  rememberMonitor(id);
+  positionControls();
+  arrangeHome(alignedSide);
+  saveData();
+});
 function positionControls() {
   const area = selectedDisplay().workArea;
   if (topWindow && !topWindow.isDestroyed()) topWindow.setPosition(area.x + 6, area.y + area.height - 38);
   if (updateWindow && !updateWindow.isDestroyed()) updateWindow.setPosition(area.x + 80, area.y + area.height - 84);
 }
+let lastDisplayId;
 function refreshWorkAreas() {
   workAreas = screen.getAllDisplays().map(display => display.workArea);
   positionControls();
-  if (data) broadcast();
+  if (data) {
+    const id = selectedDisplay().id;
+    if (petWindow && data.monitorId && id !== lastDisplayId) arrangeHome(alignedSide);
+    lastDisplayId = id;
+    broadcast();
+  }
 }
 function placeWindow(window, x, y) {
   x = Math.round(x); y = Math.round(y);
@@ -450,6 +497,7 @@ function showRemotePets(rows, fullSnapshot = true) {
     const seenAt = !fullSnapshot || changed ? now : observed?.seenAt ?? (Math.abs(now - Date.parse(row.updated_at)) <= 40000 ? now : 0);
     observedPresence.set(row.member_id, { stamp: row.updated_at, seenAt });
     if (!seenAt || now - seenAt > 60000) continue;
+    if (data.hiddenFriends?.includes(row.member_id)) continue;
     active.add(row.member_id);
     let item = remoteWindows.get(row.member_id);
     if (!item) {
@@ -459,9 +507,28 @@ function showRemotePets(rows, fullSnapshot = true) {
         transparent: true, alwaysOnTop: data.alwaysOnTop, skipTaskbar: true, resizable: false, hasShadow: false });
       item = { window, x, y, vx: 1.1, vy: 0.6, hovered: false, dragging: false, pinned: false, todoBounds: null };
       remoteWindows.set(row.member_id, item);
+      if (alignedSide) {
+        const slots = new Set([...remoteWindows.values()].map(friend => friend.slot));
+        let slot = 1;
+        while (slots.has(slot)) slot++;
+        item.slot = slot;
+        item.pinned = true;
+        const figure = homeSlot(area, data.size, slot, alignedSide);
+        const visual = friendVisual();
+        const place = fitToDisplays(figure.x - visual.left, figure.y - visual.top, workAreas, visual);
+        Object.assign(item, place);
+        placeWindow(window, place.x, place.y);
+      }
       window.setIgnoreMouseEvents(true, { forward: true });
       window.webContents.on('context-menu', () => Menu.buildFromTemplate([
-        { label: item.pinned ? '자동 이동 다시 켜기' : '여기에 고정', click: () => { item.pinned = !item.pinned; } }
+        { label: item.pinned ? '자동 이동 다시 켜기' : '여기에 고정', click: () => { item.pinned = !item.pinned; } },
+        { label: '이 친구만 내 화면에서 숨기기', click: () => {
+          data.hiddenFriends = [...new Set([...(data.hiddenFriends || []), row.member_id])];
+          remoteWindows.delete(row.member_id);
+          meeting.delete(row.member_id);
+          window.close();
+          saveData();
+        } }
       ]).popup({ window }));
       window.webContents.once('did-finish-load', () => { window.webContents.send('remote-update', { ...row, displaySize: data.size }); showReaction(row, window); void refreshFriendPoses(row.member_id, item, row.public_tasks?.find(task => task.type === 'poses')?.revision || ''); });
     } else { item.window.webContents.send('remote-update', { ...row, displaySize: data.size }); showReaction(row, item.window); }
@@ -521,10 +588,13 @@ async function latestRelease() {
 }
 async function cleanOldUpdates() {
   if (!app.isPackaged || process.platform !== 'win32') return;
-  const root = path.resolve(app.getPath('userData'), 'updates');
+  const roots = [path.resolve(app.getPath('userData'), 'updates')];
+  if (process.env.LOCALAPPDATA) roots.push(path.resolve(process.env.LOCALAPPDATA, 'Programs', 'DeskBuddy'));
   const current = path.resolve(path.dirname(process.execPath));
   // Only retire updater-owned version folders after the new app has started.
-  if (path.dirname(current) !== root || path.basename(current) !== 'v' + app.getVersion()) return;
+  if (!roots.includes(path.dirname(current)) || path.basename(current) !== 'v' + app.getVersion()) return;
+  for (const root of roots) await cleanFolder(root);
+  async function cleanFolder(root) {
   const entries = await fs.promises.readdir(root, { withFileTypes: true }).catch(() => []);
   for (const entry of entries) {
     if (!entry.isDirectory() || !/^v\d+\.\d+\.\d+$/.test(entry.name)) continue;
@@ -536,6 +606,7 @@ async function cleanOldUpdates() {
       if (pkg.name !== 'workbuddy-pet-prototype' || 'v' + pkg.version !== entry.name) continue;
       await fs.promises.rm(folder, { recursive: true, force: true, maxRetries: 2, retryDelay: 500 });
     } catch { /* Locked old app files are retried on the next launch. */ }
+  }
   }
 }
 let installingUpdate = false;
@@ -658,12 +729,12 @@ function makeWindow(file, options, query) {
     ...options
   });
   win.loadFile(path.join(__dirname, file), query ? { query } : undefined);
-  win.webContents.once('did-finish-load', () => { if (charactersHidden && file === 'other.html') return; if (file === 'update.html') win.showInactive(); else win.show(); keepOnTop(win); });
+  win.webContents.once('did-finish-load', () => { if (charactersHidden && file === 'other.html') return; if (['pet.html', 'other.html', 'top.html', 'update.html'].includes(file)) win.showInactive(); else win.show(); keepOnTop(win); });
   return win;
 }
 function keepOnTop(win) {
   if (!win || win.isDestroyed() || !win.isVisible() || (win !== topWindow && win !== updateWindow && !data.alwaysOnTop)) return;
-  win.setAlwaysOnTop(true, 'screen-saver');
+  win.setAlwaysOnTop(true, 'floating');
   win.moveTop();
 }
 function refreshAllOnTop(bringForward = false) {
@@ -678,6 +749,7 @@ function arrangeHome(side = 'left') {
   visibilityActivated = true;
   topWindow?.webContents.send('characters-hidden', false);
   const friends = [...remoteWindows.values()].filter(item => !item.window.isDestroyed());
+  alignedSide = side;
   ownPinned = true;
   for (const item of friends) { item.pinned = true; item.dragging = false; item.dragStart = null; }
   const area = selectedDisplay().workArea;
@@ -688,7 +760,7 @@ function arrangeHome(side = 'left') {
     const place = fitToDisplays(figure.x - visual.left, figure.y - visual.top, workAreas, visual);
     if (placeWindow(win, place.x, place.y)) {
       if (win === petWindow) position = place;
-      else { const item = friends.find(value => value.window === win); item.x = place.x; item.y = place.y; }
+      else { const item = friends.find(value => value.window === win); item.slot = index; item.x = place.x; item.y = place.y; }
     }
   });
 }
@@ -744,10 +816,11 @@ app.whenReady().then(() => {
   for (const event of ['display-added', 'display-removed', 'display-metrics-changed']) screen.on(event, refreshWorkAreas);
   const firstInstall = !fs.existsSync(dataPath()) && !fs.existsSync(sessionPath());
   data = loadData();
+  if (data.monitorId && !data.monitorHint) rememberMonitor(data.monitorId);
   if (process.argv.includes('--enable-auto-start')) data.autoLaunch = true;
   const updateCompleted = app.isPackaged && (data.lastVersion ? data.lastVersion !== app.getVersion() : data.sessions.length > 0);
   if (app.isPackaged) data.lastVersion = app.getVersion();
-  try { syncWindowsStartup(); } catch (error) { console.error(error); }
+  try { syncWindowsStartup(); setTimeout(() => { void cleanOldUpdates(); }, 30000); } catch (error) { console.error(error); }
   if (fs.existsSync(imagePath()) && data.currentCharacterId === 'default') {
     const id = rememberCharacter(fs.readFileSync(imagePath()), '기존 캐릭터');
     if (data.poseFilesByCharacter.default?.length) {
@@ -767,19 +840,25 @@ app.whenReady().then(() => {
   if (data.speechExpiresAt && data.speechExpiresAt <= Date.now()) { data.speech = ''; data.speechExpiresAt = 0; saveData(); }
   else if (data.speechExpiresAt) scheduleSpeechClear();
   const area = selectedDisplay().workArea;
+  lastDisplayId = selectedDisplay().id;
   position = { x: area.x + area.width - 290, y: area.y + area.height - 610 };
   petWindow = makeWindow('pet.html', { width: 240, height: 550, x: position.x, y: position.y,
     frame: false, transparent: true, alwaysOnTop: data.alwaysOnTop, skipTaskbar: true, resizable: false,
     hasShadow: false, icon: path.join(__dirname, 'default-character.png') });
+  petWindow.setIgnoreMouseEvents(true, { forward: true });
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'default-character.png')).resize({ width: 32, height: 32 }));
   tray.setToolTip('DeskBuddy');
   tray.setContextMenu(Menu.buildFromTemplate([
+    { label: '숨긴 친구 모두 다시 표시', click: () => {
+      data.hiddenFriends = [];
+      saveData();
+      void syncRemote();
+    } },
     { label: '캐릭터 맨 위로', click: () => { refreshAllOnTop(true); void checkForRunningUpdate(); } },
     { label: '설정', click: () => togglePanel('settings') },
     { label: '종료', click: () => app.quit() }
   ]));
   tray.on('click', () => { refreshAllOnTop(true); void checkForRunningUpdate(); });
-  petWindow.on('focus', () => { refreshAllOnTop(true); void checkForRunningUpdate(); });
   petWindow.on('restore', () => { refreshAllOnTop(true); void checkForRunningUpdate(); });
   petWindow.webContents.on('context-menu', () => {
     Menu.buildFromTemplate([
@@ -792,9 +871,8 @@ app.whenReady().then(() => {
     frame: false, transparent: true, alwaysOnTop: true, skipTaskbar: true, resizable: false, hasShadow: false });
   if (firstInstall) petWindow.webContents.once('did-finish-load', () => { showGuide(); });
   if (updateCompleted) showUpdateNotice(app.getVersion(), true);
-  setTimeout(() => { void cleanOldUpdates(); }, 30000);
-  setInterval(refreshAllOnTop, 3000);
-  movement = setInterval(() => { movePet(); moveRemotePets(); checkMeetings(); }, 60);
+
+  movement = setInterval(() => { updateOwnInput(); movePet(); moveRemotePets(); checkMeetings(); }, 60);
   remoteTimer = setInterval(syncRemote, 30000);
   if (remoteSession) { void loadAccountSchedule().catch(() => {}); syncRemote(); void queuePosePublish().catch(() => {}); }
   void offerStartupUpdate();
@@ -951,7 +1029,7 @@ ipcMain.handle('set-settings', async (_event, settings) => {
   for (const key of ['workStart', 'workEnd', 'lunchStart', 'lunchEnd'])
     if (/^([01]\d|2[0-3]):[0-5]\d$/.test(settings[key])) data[key] = settings[key];
   const monitorChanged = String(data.monitorId || '') !== String(settings.monitorId || '');
-  data.monitorId = screen.getAllDisplays().some(display => String(display.id) === String(settings.monitorId)) ? String(settings.monitorId) : '';
+  rememberMonitor(String(settings.monitorId || ''));
   positionControls();
   if (monitorChanged) arrangeHome();
   data.followMouse = !!settings.followMouse;
@@ -960,7 +1038,7 @@ ipcMain.handle('set-settings', async (_event, settings) => {
   data.completedTodos = settings.completedTodos === 'hide' ? 'hide' : 'bottom';
   if (/^#[0-9a-fA-F]{6}$/.test(settings.glowColor)) data.glowColor = settings.glowColor;
   for (const win of [petWindow, panelWindow, ...[...remoteWindows.values()].map(item => item.window)])
-    if (win && !win.isDestroyed()) win.setAlwaysOnTop(data.alwaysOnTop, 'screen-saver');
+    if (win && !win.isDestroyed()) win.setAlwaysOnTop(data.alwaysOnTop, 'floating');
   if (data.alwaysOnTop) refreshAllOnTop();
   syncWindowsStartup();
   saveData();
