@@ -1028,7 +1028,7 @@ ipcMain.handle('install-update', async () => {
 });
 ipcMain.on('open-release', () => { void shell.openExternal(RELEASE_URL); });
 ipcMain.handle('choose-image', async () => {
-  const result = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'PNG/JPG/GIF 이미지', extensions: ['png', 'jpg', 'jpeg', 'gif'] }] });
+  const result = await dialog.showOpenDialog({ properties: ['openFile', 'multiSelections'], filters: [{ name: 'PNG/JPG/GIF 이미지', extensions: ['png', 'jpg', 'jpeg', 'gif'] }] });
   if (result.canceled) return publicData();
   const file = result.filePaths[0];
   return selectCharacter(rememberCharacter(imageBytes(file, true), path.parse(file).name));
