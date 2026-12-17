@@ -265,7 +265,7 @@ ipcMain.on('select-monitor', (event, id) => {
 function positionControls() {
   const area = selectedDisplay().workArea;
   if (topWindow && !topWindow.isDestroyed()) topWindow.setPosition(area.x + 6, area.y + area.height - 38);
-  if (updateWindow && !updateWindow.isDestroyed()) updateWindow.setPosition(area.x + 80, area.y + area.height - 84);
+  if (updateWindow && !updateWindow.isDestroyed()) updateWindow.setPosition(area.x + 80, area.y + area.height - 164);
 }
 let lastDisplayId;
 function refreshWorkAreas() {
@@ -643,7 +643,7 @@ async function latestRelease() {
   const latest = String(release.tag_name || '').replace(/^v/, '');
   if (!/^\d+\.\d+\.\d+$/.test(latest)) throw new Error('버전 정보를 읽을 수 없어요.');
   const current = app.getVersion();
-  return { current, latest, update: latest.localeCompare(current, undefined, { numeric: true }) > 0,
+  return { current, latest, notes: String(release.body || '').slice(0, 1200), update: latest.localeCompare(current, undefined, { numeric: true }) > 0,
     asset: release.assets?.find(asset => asset.name === (process.platform === 'darwin'
       ? `DeskBuddy-Mac-${latest}.zip` : `DeskBuddy-Windows-${latest}.zip`)) };
 }
@@ -675,6 +675,8 @@ async function installUpdate(release) {
   if (installingUpdate || !release.update || !release.asset) return;
   installingUpdate = true;
   try {
+    data.lastUpdateNotes = release.notes || '';
+    saveData();
     const folder = path.join(app.getPath('userData'), 'updates', `v${release.latest}`);
     if (process.platform === 'darwin') {
       fs.mkdirSync(folder, { recursive: true });
@@ -738,10 +740,10 @@ async function checkForRunningUpdate(force = false) {
 function showUpdateNotice(version, done = false) {
   if (updateWindow && !updateWindow.isDestroyed()) return;
   const area = selectedDisplay().workArea;
-  updateWindow = makeWindow('update.html', { width: 240, height: 78,
-    x: area.x + 80, y: area.y + area.height - 84, frame: false, transparent: true,
+  updateWindow = makeWindow('update.html', { width: 240, height: 158,
+    x: area.x + 80, y: area.y + area.height - 164, frame: false, transparent: true,
     alwaysOnTop: true, skipTaskbar: true, resizable: false, hasShadow: false },
-  { version, done: done ? '1' : '0', mac: process.platform === 'darwin' ? '1' : '0' });
+  { version, notes: done ? data.lastUpdateNotes || '' : pendingRelease?.notes || '', done: done ? '1' : '0', mac: process.platform === 'darwin' ? '1' : '0' });
   const notice = updateWindow;
   notice.on('closed', () => { if (updateWindow === notice) updateWindow = null; });
   if (done) setTimeout(() => { if (!notice.isDestroyed()) notice.close(); }, 8000);
