@@ -757,7 +757,7 @@ async function sendRemote() {
       status: state,
       public_tasks: [...(data.shareTodos ? (data.tasks || []).filter(task => task.pinned || !task.done || task.completedAt === today()) : [])
         .map(task => ({ text: task.text, done: task.done })), { type: 'poses', revision: data.poseRevision || '', intervalSeconds: poseIntervalSecondsFor(data.currentCharacterId) },
-        ...(data.sentDoodle ? [{ type: 'doodle', image: data.sentDoodle }] : []),
+        ...(data.sentDoodle ? [{ type: 'doodle', image: data.sentDoodle, revision: data.doodleRevision }] : []),
         { type: 'glow-color', color: data.glowColor },
         ...(data.speechExpiresAt ? [{ type: 'speech-expiry', expiresAt: data.speechExpiresAt }] : []),
         ...(reaction && Date.now() - reaction.createdAt < 30000 ? [reaction] : [])] };
@@ -1187,6 +1187,7 @@ ipcMain.handle('send-doodle', async (event, image) => {
   if (event.sender !== panelWindow?.webContents || panelMode !== 'doodle' || typeof image !== 'string' ||
       image.length > 160000 || !/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(image)) throw new Error('그림을 저장할 수 없어요.');
   data.sentDoodle = image;
+  data.doodleRevision = randomUUID();
   saveData();
   if (remoteSession) {
     if (remoteSyncQueue) await remoteSyncQueue;

@@ -46,7 +46,7 @@
   <div id="fallback">🐻</div>
   <div id="workStatus"></div>
 </div>
-<script>
+<script src="note-state.js"></script><script>
   const petElement = document.querySelector('#pet');
   const image = document.querySelector('#figure');
   const fallback = document.querySelector('#fallback');
@@ -99,7 +99,7 @@
     updateImageMetrics();
     speechText.textContent = data.speech || '';
     speech.hidden = !data.speech;
-    folded.hidden = !data.sentDoodle;
+    noteState.update(data.sentDoodle, data.doodleRevision || data.sentDoodle);
     layoutNote();
     if (expiresAt !== (data.speechExpiresAt || 0)) speech.classList.remove('popping');
     expiresAt = data.speechExpiresAt || 0;
@@ -122,7 +122,8 @@
     requestAnimationFrame(reportHits);
   }
   document.querySelector('#doodleButton').onclick=()=>window.pet.openDoodle(true);
-  folded.onclick=()=>window.pet.openDoodle(false);
+  const noteState=createNoteState(folded,'self',layoutNote);
+folded.onclick=()=>{noteState.read();window.pet.openDoodle(true)};
   new ResizeObserver(layoutNote).observe(speech);
   window.pet.load().then(render);
   window.pet.onChange(render);

@@ -3,7 +3,7 @@
 <style>
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;color:#46392f;font:12px sans-serif}
 main{position:absolute;inset:3px;background:#fff6e3;border:1.5px solid #514334;border-radius:2% 1.5% 2.3% 1% / 1.2% 2% 1.5% 2%;overflow:hidden}
-canvas{width:100%;height:100%;display:block;touch-action:none;cursor:url("doodle-cursor.svg") 3 29,crosshair}body.reading canvas{cursor:default}
+canvas{width:100%;height:100%;display:block;touch-action:none;cursor:none}body.reading canvas{cursor:default}
 header{position:absolute;top:6px;right:6px;display:flex;align-items:center;gap:3px}
 button{font:inherit;color:inherit;cursor:pointer;padding:3px 7px;border:1px solid #65574a;border-radius:999px}
 #clear{background:#e2ddd6;border:0;padding:4px 9px}#close{font-size:17px;border:0;padding:1px 4px;background:transparent}
@@ -12,11 +12,14 @@ button{font:inherit;color:inherit;cursor:pointer;padding:3px 7px;border:1px soli
 [hidden]{display:none!important}
 </style><main><canvas width="240" height="240" aria-label="검정 펜 낙서장"></canvas>
 <header><button id="clear" hidden>전체지우기</button><button id="close" aria-label="쪽지 접기">×</button></header>
-<button id="send" hidden>보내기</button><output id="message"></output></main>
+<button id="send" hidden>보내기</button><output id="message"></output></main><img id="penCursor" src="doodle-cursor.svg" hidden style="position:fixed;width:32px;height:32px;pointer-events:none;z-index:5">
 <script>
 const editor=new URLSearchParams(location.search).get('mode')==='doodle';
 const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');
 const clear=document.querySelector('#clear'),send=document.querySelector('#send'),message=document.querySelector('#message');
+const pen=document.querySelector('#penCursor');
+canvas.addEventListener('pointermove',e=>{if(!editor)return;pen.hidden=false;pen.style.left=(e.clientX-3)+'px';pen.style.top=(e.clientY-29)+'px'});
+canvas.addEventListener('pointerleave',()=>pen.hidden=true);
 const draftKey='deskbuddy-doodle-draft-v1';
 let active=null,ready=false;
 function saveDraft(){localStorage.setItem(draftKey,canvas.toDataURL('image/png'))}
