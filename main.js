@@ -1030,8 +1030,9 @@ ipcMain.on('open-release', () => { void shell.openExternal(RELEASE_URL); });
 ipcMain.handle('choose-image', async () => {
   const result = await dialog.showOpenDialog({ properties: ['openFile', 'multiSelections'], filters: [{ name: 'PNG/JPG/GIF 이미지', extensions: ['png', 'jpg', 'jpeg', 'gif'] }] });
   if (result.canceled) return publicData();
-  const file = result.filePaths[0];
-  return selectCharacter(rememberCharacter(imageBytes(file, true), path.parse(file).name));
+  const images = result.filePaths.map(file => ({ bytes: imageBytes(file, true), label: path.parse(file).name }));
+  const ids = images.map(image => rememberCharacter(image.bytes, image.label));
+  return selectCharacter(ids[0]);
 });
 ipcMain.handle('activate-character', (_event, id) => selectCharacter(String(id)));
 ipcMain.handle('delete-character', (_event, id) => {
