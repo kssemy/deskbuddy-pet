@@ -64,6 +64,7 @@ let remoteError = '';
 let remoteChecked = false;
 let remoteTimer;
 let stopReleaseEvents;
+let foregroundWatcher;
 let lastReleaseHint = '';
 let remoteSyncQueue = null;
 let lastPublishedPresence = '';
@@ -803,6 +804,20 @@ function refreshAllOnTop(bringForward = false) {
     else keepOnTop(win);
   }
 }
+function watchWindowsForeground() {
+  const executable = path.join(__dirname, 'foreground-watch.exe');
+  if (process.platform !== 'win32' || !fs.existsSync(executable)) return;
+  // The helper only reports foreground changes. Electron raises windows without activating them.
+  foregroundWatcher = spawn(executable, [String(process.pid)], {
+    windowsHide: true, stdio: ['pipe', 'pipe', 'ignore']
+  });
+  foregroundWatcher.on('error', () => {});
+  foregroundWatcher.stdout.on('data', () => {
+    if (!app.isReady()) return;
+    refreshAllOnTop();
+    if (guideWindow?.isVisible()) guideWindow.moveTop();
+  });
+}
 function arrangeHome(side = 'left') {
   charactersHidden = false;
   visibilityActivated = true;
@@ -928,6 +943,7 @@ app.whenReady().then(() => {
   if (firstInstall) petWindow.webContents.once('did-finish-load', () => { showGuide(); });
   if (updateCompleted) showUpdateNotice(app.getVersion(), true);
 
+  watchWindowsForeground();
   movement = setInterval(() => { updateOwnInput(); movePet(); moveRemotePets(); checkMeetings(); }, 60);
   remoteTimer = setInterval(syncRemote, 30000);
   if (remoteSession) { void loadAccountSchedule().catch(() => {}); syncRemote(); void queuePosePublish().catch(() => {}); }
@@ -1250,6 +1266,7 @@ app.on('before-quit', event => {
   clearInterval(movement);
   clearInterval(workTimer);
   clearInterval(remoteTimer);
+  foregroundWatcher?.kill();
   stopReleaseEvents?.();
   if (activeSession) { activeSession.endedAt = Date.now(); activeSession.lastSeenAt = activeSession.endedAt; saveData(); activeSession = null; }
 });
