@@ -36,6 +36,7 @@ canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=finish;
 clear.onclick=()=>{ctx.clearRect(0,0,240,240);saveDraft()};
 send.onclick=async()=>{send.disabled=true;try{await window.pet.sendDoodle(canvas.toDataURL('image/png'));window.close()}catch{message.textContent='저장하지 못했어요. 다시 보내주세요.';send.disabled=false}};
 document.querySelector('#close').onclick=()=>window.close();
+if(!editor){document.querySelector('main').onclick=()=>window.close();document.querySelector('main').style.cursor='pointer';canvas.style.cursor='pointer'}
 document.onkeydown=e=>{if(e.key==='Escape')window.close()};
 async function openPaper(){
  document.body.classList.toggle('reading',!editor);

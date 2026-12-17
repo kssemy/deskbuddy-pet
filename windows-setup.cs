@@ -6,7 +6,7 @@ using System.Reflection;
 using System.Windows.Forms;
 
 class DeskBuddySetup {
-  const string Version = "0.1.65";
+  const string Version = "0.1.66";
 
   [STAThread]
   static int Main(string[] args) {
