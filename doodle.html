@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><title>낙서장</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent;color:#46392f;font:12px sans-serif}
+main{position:absolute;inset:3px;background:#fff6e3;border:1.5px solid #514334;border-radius:2% 1.5% 2.3% 1% / 1.2% 2% 1.5% 2%;overflow:hidden}
+canvas{width:100%;height:100%;display:block;touch-action:none;cursor:crosshair}body.reading canvas{cursor:default}
+header{position:absolute;top:6px;right:6px;display:flex;align-items:center;gap:3px}
+button{font:inherit;color:inherit;cursor:pointer;padding:3px 7px;border:1px solid #65574a;border-radius:52% / 55%}
+#clear{background:#e2ddd6}#close{font-size:17px;border:0;padding:1px 4px;background:transparent}
+#send{position:absolute;bottom:6px;right:7px;background:#ffe39b}
+#message{position:absolute;bottom:5px;left:5px;color:#7d4036;background:#fff6e3}
+[hidden]{display:none!important}
+</style><main><canvas width="240" height="240" aria-label="검정 펜 낙서장"></canvas>
+<header><button id="clear" hidden>전체지우기</button><button id="close" aria-label="쪽지 접기">×</button></header>
+<button id="send" hidden>보내기</button><output id="message"></output></main>
+<script>
+const editor=new URLSearchParams(location.search).get('mode')==='doodle';
+const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d');
+const clear=document.querySelector('#clear'),send=document.querySelector('#send'),message=document.querySelector('#message');
+const draftKey='deskbuddy-doodle-draft-v1';
+let active=null,ready=false;
+function saveDraft(){localStorage.setItem(draftKey,canvas.toDataURL('image/png'))}
+function point(e){const r=canvas.getBoundingClientRect();return [(e.clientX-r.left)*240/r.width,(e.clientY-r.top)*240/r.height]}
+canvas.onpointerdown=e=>{
+ if(!editor||!ready||active!==null||e.button!==0)return;
+ active=e.pointerId;canvas.setPointerCapture(active);
+ const [x,y]=point(e);ctx.fillStyle=ctx.strokeStyle='#191713';ctx.lineWidth=2;ctx.lineJoin=ctx.lineCap='round';
+ ctx.beginPath();ctx.arc(x,y,1,0,Math.PI*2);ctx.fill();ctx.beginPath();ctx.moveTo(x,y);
+};
+canvas.onpointermove=e=>{if(active!==e.pointerId)return;ctx.lineTo(...point(e));ctx.stroke();ctx.beginPath();ctx.moveTo(...point(e))};
+function finish(e){if(active===e.pointerId){active=null;saveDraft()}}
+canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=finish;
+clear.onclick=()=>{ctx.clearRect(0,0,240,240);saveDraft()};
+send.onclick=async()=>{send.disabled=true;try{await window.pet.sendDoodle(canvas.toDataURL('image/png'));window.close()}catch{message.textContent='저장하지 못했어요. 다시 보내주세요.';send.disabled=false}};
+document.querySelector('#close').onclick=()=>window.close();
+document.onkeydown=e=>{if(e.key==='Escape')window.close()};
+async function openPaper(){
+ document.body.classList.toggle('reading',!editor);
+ const png=(editor && localStorage.getItem(draftKey))||await window.pet.readDoodle();
+ if(typeof png==='string' && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(png) && png.length<=160000){
+  const image=new Image();image.src=png;await image.decode();ctx.drawImage(image,0,0,240,240);
+ }
+ ready=true;clear.hidden=send.hidden=!editor;
+}
+openPaper().catch(()=>{message.textContent='쪽지를 열 수 없어요.'});
+</script></html>

@@ -21,8 +21,8 @@
 #other.todo-below #todo,#other.todo-below #friendInfo{bottom:auto;top:400px}
 #friendInfo .noteHeader{display:flex;align-items:baseline;gap:8px;white-space:nowrap}#friendInfo .noteHeader span{font-size:10px;color:#806b59}#friendInfo #noteHint{margin:2px 0 0}#friendInfo textarea{width:100%;height:27px;resize:none;max-height:27px;margin-top:8px;border:1px solid #dbc8b9;border-radius:6px;padding:5px;background:transparent;color:inherit;font:inherit;user-select:text}#friendInfo p{font-size:10px;margin:5px 0;color:#806b59}#todo h2{font-size:13px;margin:0 0 8px}#todo ul{padding-left:18px;margin:0}#todo li{margin:5px 0;overflow-wrap:anywhere}
 [hidden]{display:none!important}@keyframes float{50%{transform:translateY(-4px) rotate(1deg)}}
-</style>
-<div id="other"><div id="speech" hidden></div><div id="avatarBox"><img id="avatar" alt="" draggable="false" hidden><img id="fallback" src="default-character.png" alt="친구 캐릭터" draggable="false"></div><div id="status"></div><div id="friendInfo" hidden><div class="noteHeader"><strong>친구 메모</strong><span>나에게만 보임</span></div><textarea rows="1" id="friendNote" maxlength="1000" placeholder="예: 세미 / 26" aria-label="나만 보는 친구 메모"></textarea><div id="friendNoteText" hidden tabindex="0" role="button" aria-label="친구 메모 수정" style="min-height:17px;margin:12px 0 2px;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;cursor:text"></div><p id="noteHint">Enter로 저장</p></div><div id="todo" hidden><h2>TO DO</h2><ul></ul></div></div>
+</style><link rel="stylesheet" href="folded-note.css">
+<div id="other"><button class="folded" hidden aria-label="보낸 쪽지 펼치기" title="쪽지 펼치기"><img src="folded-note.svg" alt="" draggable="false"></button><div id="speech" hidden></div><div id="avatarBox"><img id="avatar" alt="" draggable="false" hidden><img id="fallback" src="default-character.png" alt="친구 캐릭터" draggable="false"></div><div id="status"></div><div id="friendInfo" hidden><div class="noteHeader"><strong>친구 메모</strong><span>나에게만 보임</span></div><textarea rows="1" id="friendNote" maxlength="1000" placeholder="예: 세미 / 26" aria-label="나만 보는 친구 메모"></textarea><div id="friendNoteText" hidden tabindex="0" role="button" aria-label="친구 메모 수정" style="min-height:17px;margin:12px 0 2px;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;cursor:text"></div><p id="noteHint">Enter로 저장</p></div><div id="todo" hidden><h2>TO DO</h2><ul></ul></div></div>
 <script>
 let baseAvatar='',friendPoses=[],friendPoseIndex=0,friendPoseActive=false,remoteExpiresAt=0,friendPoseIntervalSeconds=8,friendPoseTimer;
 function updateAvatarMetrics(){const image=document.querySelector('#avatar').hidden?document.querySelector('#fallback'):document.querySelector('#avatar'),size=Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--size'))||130,scale=size/Math.max(image.naturalWidth||size,image.naturalHeight||size);document.documentElement.style.setProperty('--avatar-width',`${(image.naturalWidth||size)*scale}px`);document.documentElement.style.setProperty('--avatar-height',`${(image.naturalHeight||size)*scale}px`)}
@@ -46,6 +46,7 @@ window.pet.onRemote(data=>{
  const list=document.querySelector('#todo ul');list.replaceChildren();
  for(const task of Array.isArray(data.public_tasks)?data.public_tasks:[]){if(task.type)continue;const li=document.createElement('li');li.textContent=(task.done?'✓ ':'□ ')+String(task.text||'');list.append(li)}
  if(!list.children.length){const li=document.createElement('li');li.textContent='공개된 할 일이 없어요.';list.append(li)}
+ document.querySelector(".folded").hidden=!data.public_tasks?.some(t=>t.type==="doodle" && t.image);
  reportTodoBounds();
 });
 setInterval(()=>{if(remoteExpiresAt&&Date.now()>=remoteExpiresAt)document.querySelector('#speech').classList.add('popping')},200);
@@ -56,7 +57,9 @@ window.pet.onRemoteSize(size=>{document.documentElement.style.setProperty('--siz
 const other=document.querySelector('#other');
 let last=null,moved=false;
 document.addEventListener('dragstart',event=>event.preventDefault());
-function reportTodoBounds(){const todo=document.querySelector('#friendInfo').hidden?document.querySelector('#todo'):document.querySelector('#friendInfo'),speech=document.querySelector('#speech'),size=Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--size'))||130;window.pet.remoteTodoBounds(todo.hidden?null:{left:todo.offsetLeft,right:todo.offsetLeft+todo.offsetWidth,top:todo.offsetTop,bottom:todo.offsetTop+todo.offsetHeight,aboveTop:364-size-(speech.hidden?0:speech.offsetHeight+6)-todo.offsetHeight})}
+const folded=document.querySelector('.folded');
+folded.onclick=()=>window.pet.openDoodle(false);
+function reportTodoBounds(){window.pet.doodleLayout(folded.hidden?null:folded.getBoundingClientRect().toJSON(),document.querySelector('#speech').offsetHeight);const todo=document.querySelector('#friendInfo').hidden?document.querySelector('#todo'):document.querySelector('#friendInfo'),speech=document.querySelector('#speech'),size=Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--size'))||130;window.pet.remoteTodoBounds(todo.hidden?null:{left:todo.offsetLeft,right:todo.offsetLeft+todo.offsetWidth,top:todo.offsetTop,bottom:todo.offsetTop+todo.offsetHeight,aboveTop:364-size-(speech.hidden?0:speech.offsetHeight+6)-todo.offsetHeight})}
 window.pet.onRemoteTodoPlacement(placement=>{other.classList.toggle('todo-below',placement==='below');reportTodoBounds()});
 other.addEventListener('pointermove',event=>{
  if(!last)return;

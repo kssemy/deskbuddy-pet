@@ -335,12 +335,14 @@ function moveRemotePets() {
       cursor.y >= bounds.y + visual.top && cursor.y <= bounds.y + visual.bottom;
     const overTodo = item.todoBounds && cursor.x >= bounds.x + item.todoBounds.left && cursor.x <= bounds.x + item.todoBounds.right &&
       cursor.y >= bounds.y + item.todoBounds.top && cursor.y <= bounds.y + item.todoBounds.bottom;
-    const interactive = !!((overFigure && Date.now() - lastCursorMovedAt < 1500) || overTodo);
+    const note = item.noteRect;
+    const overNote = note && cursor.x >= bounds.x + note.left && cursor.x < bounds.x + note.right && cursor.y >= bounds.y + note.top && cursor.y < bounds.y + note.bottom;
+    const interactive = !!(overNote || (overFigure && Date.now() - lastCursorMovedAt < 1500) || overTodo);
     if (item.hovered !== interactive && !item.dragging) {
       item.hovered = interactive;
       item.window.setIgnoreMouseEvents(!interactive, { forward: true });
     }
-    if (item.pinned || item.dragging || item.hovered) continue;
+    if (item.pinned || item.dragging || item.hovered || panelMode === 'note:' + item.id) continue;
     [item.x, item.vx] = step(item.x, item.vx, b.minX, b.maxX);
     [item.y, item.vy] = step(item.y, item.vy, b.minY, b.maxY);
     const fitted = fitToDisplays(item.x, item.y, workAreas, visual);
@@ -509,7 +511,7 @@ function showRemotePets(rows, fullSnapshot = true) {
       const y = area.y + Math.round(Math.random() * Math.max(0, area.height - 550));
       const window = makeWindow('other.html', { width: 190, height: 550, x, y, frame: false,
         transparent: true, alwaysOnTop: data.alwaysOnTop, skipTaskbar: true, resizable: false, hasShadow: false });
-      item = { window, x, y, vx: 1.1, vy: 0.6, hovered: false, dragging: false, pinned: false, todoBounds: null };
+      item = { id: row.member_id, window, x, y, vx: 1.1, vy: 0.6, hovered: false, dragging: false, pinned: false, todoBounds: null };
       remoteWindows.set(row.member_id, item);
       if (alignedSide) {
         const slots = new Set([...remoteWindows.values()].map(friend => friend.slot));
@@ -755,14 +757,30 @@ async function sendRemote() {
       status: state,
       public_tasks: [...(data.shareTodos ? (data.tasks || []).filter(task => task.pinned || !task.done || task.completedAt === today()) : [])
         .map(task => ({ text: task.text, done: task.done })), { type: 'poses', revision: data.poseRevision || '', intervalSeconds: poseIntervalSecondsFor(data.currentCharacterId) },
+        ...(data.sentDoodle ? [{ type: 'doodle', image: data.sentDoodle }] : []),
         { type: 'glow-color', color: data.glowColor },
         ...(data.speechExpiresAt ? [{ type: 'speech-expiry', expiresAt: data.speechExpiresAt }] : []),
         ...(reaction && Date.now() - reaction.createdAt < 30000 ? [reaction] : [])] };
     const snapshot = JSON.stringify(payload);
     changed = snapshot !== lastPublishedPresence;
-    await remoteApi('/pet_presence?on_conflict=member_id', { method: 'POST',
+    const updated_at = new Date().toISOString();
+    let upsert = true;
+    if (data.sentDoodle && lastPublishedPresence) {
+      const previous = JSON.parse(lastPublishedPresence);
+      if (previous.member_id === session.id && JSON.stringify(previous.public_tasks) === JSON.stringify(payload.public_tasks)) {
+        const patch = { updated_at };
+        for (const key of ['avatar', 'speech', 'status', 'name']) {
+          if (previous[key] !== payload[key]) patch[key] = payload[key];
+        }
+        const rows = await remoteApi('/pet_presence?select=member_id&member_id=eq.' + encodeURIComponent(session.id), {
+          method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify(patch)
+        });
+        upsert = !rows?.length;
+      }
+    }
+    if (upsert) await remoteApi('/pet_presence?on_conflict=member_id', { method: 'POST',
       headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-      body: JSON.stringify({ ...payload, updated_at: new Date().toISOString() }) });
+      body: JSON.stringify({ ...payload, updated_at }) });
     lastPublishedPresence = snapshot;
     broadcastDeskBuddyEvent({ type: changed ? 'presence' : 'heartbeat', member_id: session.id });
   } catch (error) { publishError = error; }
@@ -839,7 +857,7 @@ function arrangeHome(side = 'left') {
   });
 }
 function togglePanel(mode = 'tasks') {
-  const file = mode === 'history' ? 'history.html' : mode === 'wardrobe' ? 'wardrobe.html' : 'panel.html';
+  const file = mode === 'doodle' || mode.startsWith('note:') ? 'doodle.html' : mode === 'history' ? 'history.html' : mode === 'wardrobe' ? 'wardrobe.html' : 'panel.html';
   if (panelWindow && !panelWindow.isDestroyed()) {
     if (panelMode === mode) panelWindow.close();
     else {
@@ -862,6 +880,20 @@ function togglePanel(mode = 'tasks') {
   panelWindow.on('closed', () => { panelWindow = null; panelMode = null; panelPlacement = null; });
 }
 function panelBounds(mode) {
+  if (mode === 'doodle' || mode.startsWith('note:')) {
+    const friend = remoteWindows.get(mode.slice(5));
+    const bounds = (friend?.window || petWindow).getBounds();
+    const visual = friend ? friendVisual() : ownVisual();
+    const center = Math.round(bounds.x + (visual.left + visual.right) / 2);
+    const head = Math.round(bounds.y + visual.top);
+    const area = screen.getDisplayNearestPoint({ x: center, y: head }).workArea;
+    const size = Math.min(240, area.width, area.height);
+    const space = friend?.speechHeight || (!friend ? ownSpeechHeight : 0);
+    const above = head - space - size - 8;
+    const y = above >= area.y ? above : bounds.y + visual.bottom + 5;
+    return { width: size, height: size, x: Math.round(Math.max(area.x, Math.min(center - size / 2, area.x + area.width - size))),
+      y: Math.round(Math.max(area.y, Math.min(y, area.y + area.height - size))), placement: above >= area.y ? 'above' : 'below' };
+  }
   const { x, y } = petWindow.getBounds();
   const area = screen.getDisplayNearestPoint({ x: x + 120, y: y + 492 - data.size / 2 }).workArea;
   const width = mode === 'history' ? Math.min(620, area.width - 16) : mode === 'wardrobe' ? Math.min(420, area.width - 16) : mode === 'settings' ? 280 : 240;
@@ -1133,6 +1165,34 @@ ipcMain.handle('set-speech', (_event, text, temporary = false) => {
 ipcMain.on('toggle-panel', () => togglePanel('tasks'));
 ipcMain.on('open-history', () => togglePanel('history'));
 ipcMain.on('open-wardrobe', () => togglePanel('wardrobe'));
+let ownSpeechHeight = 0;
+ipcMain.on('doodle-layout', (event, rect, height) => {
+  if (event.sender === petWindow?.webContents) ownSpeechHeight = Number(height) || 0;
+  const friend = remoteItemFor(event.sender);
+  if (friend) { friend.noteRect = rect; friend.speechHeight = Number(height) || 0; }
+});
+ipcMain.on('open-doodle', (event, edit) => {
+  if (event.sender === petWindow?.webContents) togglePanel(edit ? 'doodle' : 'note:');
+  else {
+    const friend = remoteItemFor(event.sender);
+    if (friend) togglePanel('note:' + friend.id);
+  }
+});
+ipcMain.handle('read-doodle', event => {
+  if (event.sender !== panelWindow?.webContents) return '';
+  const friendId = panelMode?.startsWith('note:') && panelMode.slice(5);
+  return friendId ? onlineFriends.get(friendId)?.public_tasks?.find(t => t.type === 'doodle')?.image || '' : data.sentDoodle || '';
+});
+ipcMain.handle('send-doodle', async (event, image) => {
+  if (event.sender !== panelWindow?.webContents || panelMode !== 'doodle' || typeof image !== 'string' ||
+      image.length > 160000 || !/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(image)) throw new Error('그림을 저장할 수 없어요.');
+  data.sentDoodle = image;
+  saveData();
+  if (remoteSession) {
+    if (remoteSyncQueue) await remoteSyncQueue;
+    void syncRemote();
+  }
+});
 ipcMain.on('toggle-chat', () => togglePanel('chat'));
 ipcMain.on('refresh-top', () => {
   const windows = [petWindow, panelWindow, ...[...remoteWindows.values()].map(item => item.window)];

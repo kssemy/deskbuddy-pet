@@ -1,0 +1,4 @@
+.folded{padding:3px;display:grid;place-items:center;border:0;background:transparent;cursor:pointer}
+.folded img{width:calc(var(--size,130px) / 2);height:auto;pointer-events:none}
+#pet .folded{position:absolute;bottom:calc(var(--size,130px) + 64px + var(--speech-gap,0px));left:50%;transform:translateX(-50%)}
+#other .folded{flex:none}
