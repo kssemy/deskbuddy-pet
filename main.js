@@ -35,6 +35,7 @@ let paused = false;
 let dragging = false;
 let ownPinned = false;
 let alignedSide;
+let beforeAlignment = new Map();
 let ownHitRects = [];
 let ownInteractive = false;
 ipcMain.on('own-hit-rects', (event, rects) => {
@@ -514,6 +515,7 @@ function showRemotePets(rows, fullSnapshot = true) {
       item = { id: row.member_id, window, x, y, vx: 1.1, vy: 0.6, hovered: false, dragging: false, pinned: false, todoBounds: null };
       remoteWindows.set(row.member_id, item);
       if (alignedSide) {
+        beforeAlignment.set(window, { x, y });
         const slots = new Set([...remoteWindows.values()].map(friend => friend.slot));
         let slot = 1;
         while (slots.has(slot)) slot++;
@@ -743,7 +745,7 @@ function showUpdateNotice(version, done = false) {
   updateWindow = makeWindow('update.html', { width: 240, height: 158,
     x: area.x + 80, y: area.y + area.height - 164, frame: false, transparent: true,
     alwaysOnTop: true, skipTaskbar: true, resizable: false, hasShadow: false },
-  { version, notes: done ? data.lastUpdateNotes || '' : pendingRelease?.notes || '', done: done ? '1' : '0', mac: process.platform === 'darwin' ? '1' : '0' });
+  { version, notes: done ? require('./release-notes.json').notes : pendingRelease?.notes || '', done: done ? '1' : '0', mac: process.platform === 'darwin' ? '1' : '0' });
   const notice = updateWindow;
   notice.on('closed', () => { if (updateWindow === notice) updateWindow = null; });
   if (done) setTimeout(() => { if (!notice.isDestroyed()) notice.close(); }, 8000);
@@ -837,6 +839,25 @@ function watchWindowsForeground() {
     refreshAllOnTop();
     if (guideWindow?.isVisible()) guideWindow.moveTop();
   });
+}
+function toggleAlignment(side) {
+  if (alignedSide !== side) { arrangeHome(side); return; }
+  alignedSide = undefined;
+  const pets = [[petWindow, null], ...[...remoteWindows.values()].map(item => [item.window, item])];
+  for (const [win, item] of pets) {
+    if (!win || win.isDestroyed()) continue;
+    const previous = beforeAlignment.get(win);
+    if (previous) {
+      const fitted = fitToDisplays(previous.x, previous.y, workAreas, item ? friendVisual() : ownVisual());
+      placeWindow(win, fitted.x, fitted.y);
+      if (item) { item.x = fitted.x; item.y = fitted.y; } else position = fitted;
+    }
+    if (item) { item.pinned = false; item.dragging = false; item.hovered = false; }
+  }
+  ownPinned = false; ownDragStart = null; dragging = false;
+  data.ownPinned = false;
+  beforeAlignment.clear();
+  saveData();
 }
 function arrangeHome(side = 'left') {
   charactersHidden = false;
@@ -1210,7 +1231,7 @@ ipcMain.on('refresh-top', () => {
   if (!charactersHidden) refreshAllOnTop(true);
   topWindow?.webContents.send('characters-hidden', charactersHidden);
 });
-ipcMain.on('arrange-home', (_event, side) => arrangeHome(side === 'right' ? 'right' : 'left'));
+ipcMain.on('arrange-home', (_event, side) => toggleAlignment(side === 'right' ? 'right' : 'left'));
 ipcMain.on('dismiss-update', () => { ignoredRelease = pendingRelease?.latest; updateWindow?.close(); });
 ipcMain.handle('apply-available-update', async () => { if (pendingRelease) await installUpdate(pendingRelease); });
 ipcMain.on('glow-pet', () => {
