@@ -30,12 +30,18 @@ let ownDragStart; let ownDragAt = 0;
 let workAreas = [];
 const friendVisual = () => ({ left: (190 - data.size) / 2, right: (190 + data.size) / 2,
   top: 381 - data.size, bottom: 395 });
-let velocity = { x: 1.1, y: 0.6 };
+function roamingVelocity() {
+  const angle = Math.random() * Math.PI * 2;
+  const speed = 0.7 + Math.random() * 0.6;
+  return { x: Math.cos(angle) * speed, y: Math.sin(angle) * speed };
+}
+let velocity = roamingVelocity();
+let nextOwnTurn = 0;
 let paused = false;
 let dragging = false;
 let ownPinned = false;
 let alignedSide;
-let beforeAlignment = new Map();
+
 let ownHitRects = [];
 let ownInteractive = false;
 ipcMain.on('own-hit-rects', (event, rects) => {
@@ -344,6 +350,7 @@ function moveRemotePets() {
       item.window.setIgnoreMouseEvents(!interactive, { forward: true });
     }
     if (item.pinned || item.dragging || item.hovered || panelMode === 'note:' + item.id) continue;
+    if (Date.now() >= item.nextTurn) { const direction = roamingVelocity(); item.vx = direction.x; item.vy = direction.y; item.nextTurn = Date.now() + 8000 + Math.random() * 16000; }
     [item.x, item.vx] = step(item.x, item.vx, b.minX, b.maxX);
     [item.y, item.vy] = step(item.y, item.vy, b.minY, b.maxY);
     const fitted = fitToDisplays(item.x, item.y, workAreas, visual);
@@ -512,10 +519,10 @@ function showRemotePets(rows, fullSnapshot = true) {
       const y = area.y + Math.round(Math.random() * Math.max(0, area.height - 550));
       const window = makeWindow('other.html', { width: 190, height: 550, x, y, frame: false,
         transparent: true, alwaysOnTop: data.alwaysOnTop, skipTaskbar: true, resizable: false, hasShadow: false });
-      item = { id: row.member_id, window, x, y, vx: 1.1, vy: 0.6, hovered: false, dragging: false, pinned: false, todoBounds: null };
+      item = { id: row.member_id, window, x, y, vx: 0, vy: 0, nextTurn: 0, hovered: false, dragging: false, pinned: false, todoBounds: null };
       remoteWindows.set(row.member_id, item);
       if (alignedSide) {
-        beforeAlignment.set(window, { x, y });
+
         const slots = new Set([...remoteWindows.values()].map(friend => friend.slot));
         let slot = 1;
         while (slots.has(slot)) slot++;
@@ -846,17 +853,22 @@ function toggleAlignment(side) {
   const pets = [[petWindow, null], ...[...remoteWindows.values()].map(item => [item.window, item])];
   for (const [win, item] of pets) {
     if (!win || win.isDestroyed()) continue;
-    const previous = beforeAlignment.get(win);
-    if (previous) {
-      const fitted = fitToDisplays(previous.x, previous.y, workAreas, item ? friendVisual() : ownVisual());
-      placeWindow(win, fitted.x, fitted.y);
-      if (item) { item.x = fitted.x; item.y = fitted.y; } else position = fitted;
+    const bounds = win.getBounds();
+    const direction = roamingVelocity();
+    if (item) {
+      item.x = bounds.x; item.y = bounds.y;
+      item.vx = direction.x; item.vy = direction.y;
+      item.nextTurn = Date.now() + 8000 + Math.random() * 16000;
+      item.pinned = false; item.dragging = false; item.hovered = false;
+    } else {
+      position = { x: bounds.x, y: bounds.y };
+      velocity = direction;
+      nextOwnTurn = Date.now() + 8000 + Math.random() * 16000;
     }
-    if (item) { item.pinned = false; item.dragging = false; item.hovered = false; }
   }
   ownPinned = false; ownDragStart = null; dragging = false;
   data.ownPinned = false;
-  beforeAlignment.clear();
+
   saveData();
 }
 function arrangeHome(side = 'left') {
